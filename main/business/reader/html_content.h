@@ -34,6 +34,7 @@ protected:
     bool in_heading_ = false;
     bool continuation_ = false; // 当前段是否已输出过前序片段
     bool last_space_ = true;    // 跨输出片段保留空白合并状态
+    bool web_fragment_ = false;
 };
 
 /** @brief 有界 HTML 流解析器，跨读取块保留标签、实体及段落状态。 */
@@ -41,6 +42,9 @@ class HtmlBlockParser : private ChapterBlockWriter {
 public:
     std::string base_dir;                        // EPUB 章节相对路径基准
     const HtmlFlowImages* flow_images = nullptr; // 借用 KF8 附属分段的图片映射
+
+    /** @brief 解析网页正文 HTML 片段，保留原始换行与远程图片地址。 */
+    static bool ParseWebFragment(const uint8_t* data, size_t size, const ContentBlockSink& sink);
 
     /** @brief 追加 HTML 数据块并同步输出正文，失败或消费者停止时返回 false。 */
     bool Feed(const uint8_t* data, size_t size);

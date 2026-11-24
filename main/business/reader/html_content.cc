@@ -110,6 +110,13 @@ bool HtmlDocument::StreamChapterBlocks(int index, const ContentBlockSink& sink, 
     return false;
 }
 
+bool HtmlBlockParser::ParseWebFragment(const uint8_t* data, size_t size, const ContentBlockSink& sink) {
+    const HtmlAnchorSink anchors;
+    HtmlBlockParser parser(sink, anchors);
+    parser.web_fragment_ = true;
+    return parser.Feed(data, size) && parser.Finish();
+}
+
 bool HtmlBlockParser::Feed(const uint8_t* data, size_t size) {
     for (size_t i = 0; i < size; ++i) {
         const char c = static_cast<char>(data[i]);
@@ -258,6 +265,9 @@ bool ChapterBlockWriter::Text(char c) {
     if (c == '\r') {
         return true;
     }
+    if (web_fragment_ && c == '\n') {
+        return Emit(false);
+    }
     if (c == '\n' || c == '\t') {
         c = ' ';
     }
@@ -351,10 +361,16 @@ bool HtmlBlockParser::Tag() {
                 return EmitImage(flow_images ? std::move(href) : NormalizeZipPath(base_dir, href));
             };
             if (src.empty()) {
+                if (web_fragment_) {
+                    return true;
+                }
                 const auto index = ReadAttrValue(begin, end, "recindex");
                 return index.empty() || emit_record(std::strtoul(index.c_str(), nullptr, 10));
             }
             src = DecodeHtmlEntities(src);
+            if (web_fragment_) {
+                return EmitImage(std::move(src));
+            }
             if (StartsWithIgnoreCase(src.c_str(), "kindle:embed:")) {
                 const auto index = ParseKindleBase32(src, 13);
                 return !index || emit_record(index);
@@ -375,7 +391,7 @@ bool HtmlBlockParser::Tag() {
             if (!closing) {
                 Anchor(begin, end);
             }
-            if (!Append('\n')) {
+            if (!(web_fragment_ ? Emit(false) : Append('\n'))) {
                 return false;
             }
         } else if (closing && IsBlockEndTag(name)) {

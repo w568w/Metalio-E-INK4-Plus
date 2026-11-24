@@ -94,7 +94,7 @@ Response Request(proxy_transport::Dialer& dialer, const std::string& method, con
         response.error_code = -EINVAL;
         return response;
     }
-    if (method != "GET" && method != "POST") {
+    if (method != "GET" && method != "POST" && method != "PUT" && method != "DELETE") {
         response.error_code = -ENOTSUP;
         return response;
     }
@@ -119,7 +119,9 @@ Response Request(proxy_transport::Dialer& dialer, const std::string& method, con
     esp_http_client_config_t config{};
     config.url = url.c_str();
     config.transport = transport.get();
-    config.method = method == "POST" ? HTTP_METHOD_POST : HTTP_METHOD_GET;
+    config.method = method == "PUT" ? HTTP_METHOD_PUT
+                    : method == "POST" ? HTTP_METHOD_POST
+                    : method == "DELETE" ? HTTP_METHOD_DELETE : HTTP_METHOD_GET;
     config.timeout_ms = timeout_ms;
     config.disable_auto_redirect = true;
     config.event_handler = Transport::Event;
