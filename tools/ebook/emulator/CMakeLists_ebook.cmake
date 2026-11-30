@@ -75,3 +75,50 @@ endfunction()
 
 # 原生 SDL 模拟器（480×800）
 ebook_emulator_target(ebook_sim src/main_ebook.c)
+
+option(APP_UI_PREVIEW "Build headless app UI checks" OFF)
+if(APP_UI_PREVIEW)
+    set(TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../tests")
+    find_path(CJSON_HEADER_DIR NAMES cJSON.h PATH_SUFFIXES cjson REQUIRED)
+
+    function(app_ui_preview_target target_name)
+        add_executable(${target_name}
+            ${ARGN}
+            "${ESP_MAIN}/ui/apps/settings/settings_common.cc"
+            "${ESP_MAIN}/ui/common/drawing/font/font_awesome_30_1.c"
+            "${ESP_MAIN}/ui/common/drawing/font/ui_fonts.cc"
+            "${ESP_MAIN}/ui/common/widgets/screen_text.cc"
+            "${ESP_MAIN}/business/reader/text_encoding.cc"
+            src/font/fontpack_lvgl_emulator.cc
+            src/font/font_loader_emulator.c)
+        target_compile_definitions(${target_name} PRIVATE EBOOK_EMULATOR=1)
+        target_compile_options(${target_name} PRIVATE -UNDEBUG)
+        target_include_directories(${target_name} PRIVATE
+            "${TESTS_DIR}/ui_preview"
+            "${TESTS_DIR}/ui_preview/stubs"
+            ${EBOOK_INCLUDES}
+            "${ESP_MAIN}"
+            "${ESP_MAIN}/ui/common/drawing"
+            "${ESP_MAIN}/ui/common/drawing/adapter"
+            "${ESP_MAIN}/ui/common/drawing/font"
+            "${ESP_MAIN}/ui/common/runtime"
+            "${ESP_MAIN}/ui/common/widgets")
+        target_link_libraries(${target_name} PRIVATE lvgl m)
+    endfunction()
+
+    set(WEB_NOVEL "${ESP_MAIN}/ui/apps/web_novel")
+    app_ui_preview_target(web_novel_preview
+        "${TESTS_DIR}/web_novel/ui_preview.cc"
+        "${TESTS_DIR}/web_novel/lang_stubs.cc"
+        "${WEB_NOVEL}/web_novel_ui.cc"
+        "${ESP_MAIN}/ui/common/widgets/ui_qrcode.cc")
+    target_include_directories(web_novel_preview PRIVATE "${WEB_NOVEL}" "${CJSON_HEADER_DIR}")
+
+    set(LINUX_APP "${ESP_MAIN}/ui/apps/linux")
+    app_ui_preview_target(linux_preview
+        "${TESTS_DIR}/linux/ui_preview.cc"
+        "${LINUX_APP}/linux_ui.cc"
+        "${LINUX_APP}/linux_console.cc"
+        "${ESP_MAIN}/ui/common/widgets/screen_keyboard.cc")
+    target_include_directories(linux_preview PRIVATE "${LINUX_APP}")
+endif()
