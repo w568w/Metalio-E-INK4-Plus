@@ -24,6 +24,7 @@ static constexpr const char* kPowerNvsNs = "power";
 static constexpr const char* kCpuModeNvsKey = "cpu_mode";
 static constexpr const char* kNetGraceNvsKey = "net_grace_s";
 static constexpr const char* kStandbyOffNvsKey = "standby_off_s";
+static constexpr const char* kStandbyClockNvsKey = "standby_clock";
 
 Board* power_policy_board = nullptr;
 SemaphoreHandle_t power_policy_mu = nullptr;
@@ -54,6 +55,8 @@ bool power_policy_standby_wake_exit = false;
 static std::atomic<int> s_net_grace_pending{-1};
 static std::atomic<int> s_standby_off_pending{-1};
 static std::atomic<int> s_cpu_mode_pending{-1};
+static std::atomic<int> s_standby_clock_pending{-1};
+static std::atomic<bool> s_standby_clock_enabled{false};
 static std::atomic<bool> s_settings_writer_running{false};
 static std::atomic<int64_t> s_settings_retry_at{0}; // 存储或投递失败后的限频重试时刻
 static bool s_hw_flushing = false;  // 策略锁保护的硬件串行执行标记
@@ -292,9 +295,10 @@ static void LoadPowerPrefsFromNvs() {
     power_policy_net_grace_sec = NormalizeNetGraceSec(settings.GetInt(kNetGraceNvsKey, kPowerPolicyNetGraceSecDefault));
     power_policy_standby_to_shutdown_sec =
         NormalizeStandbyOffSec(settings.GetInt(kStandbyOffNvsKey, kPowerPolicyStandbyOffSecDefault));
-    ESP_LOGI(TAG, "power config cpu_mode=%u idle_stb_s=%d net_grace_s=%d stb_off_s=%d",
-             static_cast<unsigned>(cpu_mode),
-             BOARD_IDLE_TO_STANDBY_SECONDS, power_policy_net_grace_sec, power_policy_standby_to_shutdown_sec);
+    s_standby_clock_enabled.store(settings.GetInt(kStandbyClockNvsKey, 0) != 0);
+    ESP_LOGI(TAG, "power config cpu_mode=%u idle_stb_s=%d net_grace_s=%d stb_off_s=%d stb_clock=%d",
+             static_cast<unsigned>(cpu_mode), BOARD_IDLE_TO_STANDBY_SECONDS, power_policy_net_grace_sec,
+             power_policy_standby_to_shutdown_sec, s_standby_clock_enabled.load() ? 1 : 0);
 }
 
 static void PersistPowerSettings() {
@@ -302,9 +306,10 @@ static void PersistPowerSettings() {
         int net = -1; // 尚未成功提交的断网暂留时长
         int off = -1; // 尚未成功提交的自动关机时长
         int cpu_mode = -1; // 尚未成功提交的CPU模式
+        int clock = -1; // 尚未成功提交的待机时钟开关
 
         ~PowerSettingsWriterGuard() {
-            if (net >= 0 || off >= 0 || cpu_mode >= 0) {
+            if (net >= 0 || off >= 0 || cpu_mode >= 0 || clock >= 0) {
                 int empty = -1;
                 if (net >= 0) {
                     s_net_grace_pending.compare_exchange_strong(empty, net);
@@ -317,6 +322,10 @@ static void PersistPowerSettings() {
                 if (cpu_mode >= 0) {
                     s_cpu_mode_pending.compare_exchange_strong(empty, cpu_mode);
                 }
+                empty = -1;
+                if (clock >= 0) {
+                    s_standby_clock_pending.compare_exchange_strong(empty, clock);
+                }
                 s_settings_retry_at.store(esp_timer_get_time() + 5LL * 1000000);
             }
             s_settings_writer_running.store(false);
@@ -326,23 +335,27 @@ static void PersistPowerSettings() {
         guard.net = s_net_grace_pending.exchange(-1);
         guard.off = s_standby_off_pending.exchange(-1);
         guard.cpu_mode = s_cpu_mode_pending.exchange(-1);
-        if (guard.net < 0 && guard.off < 0 && guard.cpu_mode < 0) {
+        guard.clock = s_standby_clock_pending.exchange(-1);
+        if (guard.net < 0 && guard.off < 0 && guard.cpu_mode < 0 && guard.clock < 0) {
             return;
         }
         Settings settings(kPowerNvsNs, true);
         const bool net_ok = guard.net < 0 || settings.SetInt(kNetGraceNvsKey, guard.net);
         const bool off_ok = guard.off < 0 || settings.SetInt(kStandbyOffNvsKey, guard.off);
         const bool cpu_ok = guard.cpu_mode < 0 || settings.SetInt(kCpuModeNvsKey, guard.cpu_mode);
-        if (!net_ok || !off_ok || !cpu_ok || !settings.Commit()) {
+        const bool clock_ok = guard.clock < 0 || settings.SetInt(kStandbyClockNvsKey, guard.clock);
+        if (!net_ok || !off_ok || !cpu_ok || !clock_ok || !settings.Commit()) {
             return;
         }
-        ESP_LOGI(TAG, "power settings saved net_grace_s=%d standby_off_s=%d cpu_mode=%d", guard.net, guard.off, guard.cpu_mode);
-        guard.net = guard.off = guard.cpu_mode = -1;
+        ESP_LOGI(TAG, "power settings saved net_grace_s=%d standby_off_s=%d cpu_mode=%d standby_clock=%d", guard.net,
+                 guard.off, guard.cpu_mode, guard.clock);
+        guard.net = guard.off = guard.cpu_mode = guard.clock = -1;
     }
 }
 
 static void StartPowerSettingsWriter() {
-    if ((s_net_grace_pending.load() < 0 && s_standby_off_pending.load() < 0 && s_cpu_mode_pending.load() < 0) ||
+    if ((s_net_grace_pending.load() < 0 && s_standby_off_pending.load() < 0 && s_cpu_mode_pending.load() < 0 &&
+         s_standby_clock_pending.load() < 0) ||
         esp_timer_get_time() < s_settings_retry_at.load() || s_settings_writer_running.exchange(true)) {
         return;
     }
@@ -919,6 +932,17 @@ void PowerPolicy::SetStandbyToShutdownSec(int sec) {
         xSemaphoreGive(power_policy_mu);
     }
     StartPowerSettingsWriter();
+}
+
+bool PowerPolicy::GetStandbyClockEnabled() const {
+    return s_standby_clock_enabled.load();
+}
+
+void PowerPolicy::SetStandbyClockEnabled(bool enabled) {
+    if (s_standby_clock_enabled.exchange(enabled) != enabled) {
+        s_standby_clock_pending.store(enabled ? 1 : 0);
+        StartPowerSettingsWriter();
+    }
 }
 
 void PowerPolicy::PreparePowerKeyStandby() {

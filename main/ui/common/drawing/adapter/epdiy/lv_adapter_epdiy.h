@@ -114,6 +114,9 @@ public:
     /** @brief 待机定格：冻结 LVGL 绘制及 flush，先全刷白屏再推白上屏，成功返回 true。 */
     bool ParkEpdForStandby();
 
+    /** @brief 待机期间周期刷新（如时钟跳分）：执行 UI 更新并提交局刷/全刷后重新冻结。 */
+    bool RefreshStandbyPeriodic(bool (*update_ui)());
+
     /** @brief 退出待机：解冻；下一帧先全刷白屏，再推白恢复界面。 */
     void WakeEpdFromStandby();
 

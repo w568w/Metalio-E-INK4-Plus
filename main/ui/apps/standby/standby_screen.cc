@@ -10,6 +10,7 @@
 #include "ui/apps/standby/standby_screen.h"
 #include "ui/apps/linux/linux_screen.h"
 #include "ui/apps/standby/standby_classic.h"
+#include "ui/apps/standby/standby_clock.h"
 #include "sysmgmt/power/standby_wallpaper.h"
 #include "business/wallpaper/wallpaper_active.h"
 #include "sysmgmt/power/power_lifecycle.h"
@@ -24,7 +25,7 @@
 static constexpr const char* TAG = "StandbyScreen";
 static constexpr const char* kScreenId = "standby";
 
-enum class StandbyVariant : uint8_t { None = 0, Classic = 1, Wallpaper = 2 };
+enum class StandbyVariant : uint8_t { None = 0, Classic = 1, Wallpaper = 2, Clock = 3 };
 
 static bool s_as_overlay = false;
 static lv_obj_t* s_overlay_root = nullptr;
@@ -81,6 +82,8 @@ static void TeardownVariant() {
         StandbyClassic_Teardown();
     } else if (s_variant == StandbyVariant::Wallpaper) {
         StandbyWallpaper_Teardown();
+    } else if (s_variant == StandbyVariant::Clock) {
+        StandbyClock_Teardown();
     }
     s_variant = StandbyVariant::None;
 }
@@ -91,6 +94,10 @@ static void MountVariant(lv_obj_t* root, bool as_overlay) {
         ESP_LOGI(TAG, "variant=wallpaper");
         StandbyWallpaper_Build(root);
         StandbyWallpaper_StartLoad();
+    } else if (PowerPolicy::GetInstance().GetStandbyClockEnabled()) {
+        s_variant = StandbyVariant::Clock;
+        ESP_LOGI(TAG, "variant=clock");
+        StandbyClock_Build(root);
     } else {
         s_variant = StandbyVariant::Classic;
         ESP_LOGI(TAG, "variant=classic");
@@ -297,11 +304,7 @@ static void ParkEpdAsync(void* /*arg*/) {
     }
 }
 
-bool StandbyPresentation::EnterEpdSleep() {
-    if (!PowerLifecycleIsStandby()) {
-        return false;
-    }
-    // Park 刷屏放到 lv_epdiy_tick（CPU1）执行，避免 standby_lp（CPU0）堵死 IDLE0→WDT
+static bool RunOnLvglSync(lv_async_cb_t cb, int retries, int delay_ms) {
     if (s_park_done == nullptr) {
         s_park_done = xSemaphoreCreateBinary();
     }
@@ -311,24 +314,59 @@ bool StandbyPresentation::EnterEpdSleep() {
     s_park_ok.store(false);
     while (xSemaphoreTake(s_park_done, 0) == pdTRUE) {
     }
-    ESP_LOGI(TAG, "park: queue on LVGL tick");
     bool queued = false;
-    for (int i = 0; i < 40 && !queued; ++i) {
-        queued = ScreenLvAsyncUrgent(ParkEpdAsync);
+    for (int i = 0; i < retries && !queued; ++i) {
+        queued = ScreenLvAsyncUrgent(cb);
         if (!queued) {
-            vTaskDelay(pdMS_TO_TICKS(50));
+            vTaskDelay(pdMS_TO_TICKS(delay_ms));
         }
     }
     if (!queued) {
+        return false;
+    }
+    xSemaphoreTake(s_park_done, portMAX_DELAY);
+    return true;
+}
+
+bool StandbyPresentation::EnterEpdSleep() {
+    if (!PowerLifecycleIsStandby()) {
+        return false;
+    }
+    // Park 刷屏放到 lv_epdiy_tick（CPU1）执行，避免 standby_lp（CPU0）堵死 IDLE0→WDT
+    ESP_LOGI(TAG, "park: queue on LVGL tick");
+    if (!RunOnLvglSync(ParkEpdAsync, 40, 50)) {
         ESP_LOGW(TAG, "park: async fail, direct on caller");
         if (auto* disp = LVAdapterDisplay::Instance()) {
             return disp->ParkEpdForStandby();
         }
         return false;
     }
-    // 等待已排队的回调结束，避免超时后重入 Park 或与唤醒竞争。
-    xSemaphoreTake(s_park_done, portMAX_DELAY);
     return s_park_ok.load();
+}
+
+static void PeriodicRefreshAsync(void* /*arg*/) {
+    bool ok = false;
+    if (PowerLifecycleIsStandby() && s_variant == StandbyVariant::Clock) {
+        if (auto* disp = LVAdapterDisplay::Instance()) {
+            ok = disp->RefreshStandbyPeriodic(StandbyClock_RefreshNow);
+        }
+    }
+    s_park_ok.store(ok);
+    if (s_park_done != nullptr) {
+        xSemaphoreGive(s_park_done);
+    }
+}
+
+bool StandbyPresentation::NeedsPeriodicRefresh() {
+    return PowerLifecycleIsStandby() && s_variant == StandbyVariant::Clock;
+}
+
+bool StandbyPresentation::HasPendingPeriodicRefresh() {
+    return NeedsPeriodicRefresh() && StandbyClock_NeedsRefresh();
+}
+
+bool StandbyPresentation::RefreshPeriodic() {
+    return NeedsPeriodicRefresh() && RunOnLvglSync(PeriodicRefreshAsync, 20, 20) && s_park_ok.load();
 }
 
 void StandbyPresentation::ExitEpdSleep() {

@@ -38,6 +38,15 @@ public:
     /** @brief 待机 UI 就绪后推白定格画面，成功返回 true */
     static bool EnterEpdSleep();
 
+    /** @brief 当前待机页是否需要按分钟周期刷新（极简时钟模式） */
+    static bool NeedsPeriodicRefresh();
+
+    /** @brief 当前是否已跨分钟、待执行一次待机周期刷新 */
+    static bool HasPendingPeriodicRefresh();
+
+    /** @brief 在 LVGL 任务上下文执行一次待机周期刷新（局刷/定时全刷）并等待落墨 */
+    static bool RefreshPeriodic();
+
     /** @brief 退出待机前恢复 EPD flush；未冻结则为空操作 */
     static void ExitEpdSleep();
 
