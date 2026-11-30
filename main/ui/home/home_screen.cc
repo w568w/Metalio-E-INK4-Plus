@@ -137,13 +137,14 @@ static void Home_RefreshInstalledApps(std::vector<AppStoreItem> items) {
     const bool reading = UiThemeIsReading();
     if (reading) {
         AppendBuiltinApps(kApps, {UiAppId::Wallpaper, UiAppId::Assistant, UiAppId::Cloud, UiAppId::Checklist,
-                                  UiAppId::WorkBuddy, UiAppId::Files, UiAppId::Store, UiAppId::Phone, UiAppId::Sms});
+                                  UiAppId::WorkBuddy, UiAppId::Files, UiAppId::Store, UiAppId::Phone, UiAppId::Sms,
+                                  UiAppId::Linux});
     } else {
         AppendBuiltinApps(kApps, {UiAppId::Checklist, UiAppId::Assistant, UiAppId::Book, UiAppId::Wallpaper});
         AppendBuiltinApps(kSlashApps, {UiAppId::Book, UiAppId::Wallpaper, UiAppId::Assistant, UiAppId::Checklist});
         for (auto* apps : {&kApps, &kSlashApps}) {
             AppendBuiltinApps(*apps, {UiAppId::Cloud, UiAppId::Settings, UiAppId::WorkBuddy,
-                                      UiAppId::Phone, UiAppId::Sms, UiAppId::Store, UiAppId::Files});
+                                      UiAppId::Phone, UiAppId::Sms, UiAppId::Store, UiAppId::Files, UiAppId::Linux});
         }
     }
     s_home_installed = std::move(items);

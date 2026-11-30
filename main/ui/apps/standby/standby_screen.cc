@@ -9,6 +9,7 @@
 #include "ui/apps/assistant/assistant_screen.h"
 #include "ui/common/widgets/screen_frontlight.h"
 #include "ui/apps/standby/standby_screen.h"
+#include "ui/apps/linux/linux_screen.h"
 #include "ui/apps/standby/standby_classic.h"
 #include "sysmgmt/power/standby_wallpaper.h"
 #include "business/wallpaper/wallpaper_active.h"
@@ -106,6 +107,7 @@ static void TeardownHostState() {
     DisplayUiSetFullScreen(false);
     PowerLifecycleSetStandby(false);
     BluetoothResumeAfterStandby();
+    LinuxScreen::SetStandby(false);
     s_as_overlay = false;
     s_overlay_root = nullptr;
     s_underlying_scr = nullptr;
@@ -137,6 +139,7 @@ lv_obj_t* StandbyScreen::Create() {
     ClearStatusBindings();
     s_as_overlay = false;
     PowerLifecycleSetStandby(true);
+    LinuxScreen::SetStandby(true);
     MountVariant(scr, false);
     lv_obj_add_event_cb(scr, OnScreenUnloaded, LV_EVENT_SCREEN_UNLOADED, nullptr);
     VkKey_AttachScreen(scr, kScreenId,
@@ -183,6 +186,7 @@ void StandbyPresentation::Show() {
     s_as_overlay = true;
     BeginStandbyTiming();
     PowerLifecycleSetStandby(true);
+    LinuxScreen::SetStandby(true);
     s_paint_token.fetch_add(1, std::memory_order_relaxed);
     s_paint_flushed.store(0, std::memory_order_relaxed);
 
@@ -251,6 +255,7 @@ void StandbyPresentation::Dismiss() {
     s_overlay_root = nullptr;
     EndStandbyTiming();
     PowerLifecycleSetStandby(false);
+    LinuxScreen::SetStandby(false);
 
     if (overlay != nullptr) {
         lv_obj_remove_event_cb(overlay, OnOverlayDeleted);
