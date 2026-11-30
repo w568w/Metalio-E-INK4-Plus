@@ -42,12 +42,18 @@ enum class ScreenCommonNavigationKind {
     Back,  // 返回上一页面
 };
 
+enum class ScreenCommonPushPolicy {
+    Push,
+    Replace,
+};
+
 struct ScreenCommonPendingNavigation {
     ScreenCommonNavigationKind kind = ScreenCommonNavigationKind::None;  // 尚未执行的最新导航意图
     ScreenFactory factory = nullptr;                                     // To 目标的建屏工厂
     ScreenFactory return_to = nullptr;                                   // 指定返回入口，空时使用来源页面工厂
     lv_obj_t* origin = nullptr;                                          // 发起导航的活动屏幕
     bool standby = false;                                                // 待机 Overlay 不改变活动屏幕，需单独校验
+    ScreenCommonPushPolicy history = ScreenCommonPushPolicy::Push;
 };
 
 static lv_timer_t* navigation_retry = nullptr;
@@ -70,6 +76,9 @@ static void GoHomeNow() {
         }
     }
     ScreenCommon_ClearBackStack();
+    if (s_navigation.on_go_home != nullptr) {
+        s_navigation.on_go_home();
+    }
     ScreenCommon_on_home = true;
     if (s_navigation.create_home != nullptr) {
         ScreenLoadReplace(s_navigation.create_home());
@@ -87,7 +96,8 @@ static void ExecuteNavigation(const ScreenCommonPendingNavigation& target) {
     }
     if (target.kind == ScreenCommonNavigationKind::To) {
         const char* cur = VkKey_ActiveScreen();
-        if (cur != nullptr && std::strcmp(cur, kHomeScreen) != 0 && std::strcmp(cur, "none") != 0) {
+        if (target.history == ScreenCommonPushPolicy::Push && cur != nullptr && std::strcmp(cur, kHomeScreen) != 0 &&
+            std::strcmp(cur, "none") != 0) {
             if (ScreenFactory factory = target.return_to ? target.return_to : VkKey_GetScreenFactory(cur)) {
                 ScreenCommon_PushBackFactory(factory);
                 ESP_LOGI(TAG, "navigate to: push back factory for %s (depth=%d)", cur, ScreenCommon_back_depth);
@@ -116,6 +126,9 @@ static void ProcessPendingNavigation(lv_timer_t*) {
         pending_navigation.origin != lv_screen_active() ||
         pending_navigation.standby != (s_navigation.is_standby != nullptr && s_navigation.is_standby())) {
         ClearPendingNavigation();
+        if (s_navigation.on_cancel != nullptr) {
+            s_navigation.on_cancel();
+        }
         return;
     }
     if (!EpdTryBeginUiRender()) {
@@ -135,12 +148,13 @@ static void ProcessPendingNavigation(lv_timer_t*) {
 }
 
 static void RequestNavigation(ScreenCommonNavigationKind kind, ScreenFactory factory = nullptr, bool next_tick = false,
-                              ScreenFactory return_to = nullptr) {
+                              ScreenFactory return_to = nullptr,
+                              ScreenCommonPushPolicy history = ScreenCommonPushPolicy::Push) {
     // 完成当前波形后优先交接导航，未上屏的旧页提交由目标页合并。
     EpdSetNavigationPending(true);
     EpdCancelPageTurn();
     pending_navigation = {kind, factory, return_to, lv_screen_active(),
-                          s_navigation.is_standby != nullptr && s_navigation.is_standby()};
+                          s_navigation.is_standby != nullptr && s_navigation.is_standby(), history};
     if (!next_tick) {
         ProcessPendingNavigation(nullptr);
         if (pending_navigation.kind == ScreenCommonNavigationKind::None) {
@@ -217,6 +231,12 @@ void ScreenNavigateReplace(ScreenFactory create) {
 void ScreenNavigateTo(lv_obj_t* (*create)(), lv_obj_t* (*return_to)()) {
     if (create != nullptr) {
         RequestNavigation(ScreenCommonNavigationKind::To, create, false, return_to);
+    }
+}
+
+void ScreenNavigateReplace(lv_obj_t* (*create)()) {
+    if (create != nullptr) {
+        RequestNavigation(ScreenCommonNavigationKind::To, create, false, nullptr, ScreenCommonPushPolicy::Replace);
     }
 }
 

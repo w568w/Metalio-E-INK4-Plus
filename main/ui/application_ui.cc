@@ -27,6 +27,7 @@
 #include "ui/common/runtime/input/pager_key_handler.h"
 #include "ui/common/runtime/screen_common_nav.h"
 #include "ui/common/runtime/page_lifecycle.h"
+#include "ui/apps/book/book_external.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/reader/book_reader_body.h"
 #include "ui/apps/book/book_screen.h"
@@ -188,7 +189,8 @@ void UiInitializeApplications() {
     BookInstallMissingFontHint();
     DisplayUiConfigure({CreateStartupPage, BookScreen::PreparePowerOff, IsPageWaveVisible});
     ScreenConfigureNavigation({HomeScreen::Create, PrepareApplicationNavigation, StandbyPresentation::IsActive,
-                               OpenNetworkSettings, PollApplicationNavigation});
+                               OpenNetworkSettings, PollApplicationNavigation,
+                               ClearReaderHost, BookExternalClearPending});
 #if BOARD_HAS_CELLULAR_VOICE && !CONFIG_PRODUCT_GLOBAL
     PhoneCallSetIncomingListener(OnIncomingCall);
 #endif

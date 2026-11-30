@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include "ui/apps/book/reader/book_reader_hooks.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -97,8 +98,20 @@ struct BookUiState {
     } shelf;
 
     struct Reader {
+        ReaderLaunch launch;          // 当前宿主阅读请求。
+        ReaderLaunch pending_launch;  // 等待导航真正执行期间暂存的请求。
         std::unique_ptr<BookSession> session;
         RasterImage toc_cover;
+        void ClearHost() {
+            launch = {};
+            pending_launch = {};
+        }
+        bool HasHost() const {
+            return !launch.book.path.empty();
+        }
+        bool IsHostSession() const {
+            return HasHost() && session && session->Info().path == launch.book.path;
+        }
         lv_obj_t* read_scr = nullptr;
         lv_obj_t* content = nullptr;
         lv_obj_t* text_raster_image = nullptr;  // Cleared by the image's DELETE event.

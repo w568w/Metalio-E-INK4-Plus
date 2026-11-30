@@ -76,7 +76,45 @@ struct BookSettingsSheetSheetBinding {
 
 static std::vector<BookSettingsSheetSheetBinding> s_sheet_bindings;
 static int s_toc_count = 0;
-static constexpr int kSheetProgressBase = 10000;  // 进度跳转编码起点，与目录索引区分
+// 原生目录与宿主目录共用显示逻辑；跳转仍分别由文档会话与宿主处理。
+struct SheetToc {
+    BookSession& Session() const {
+        return *Book_State().reader.session;
+    }
+    const ReaderLaunch& launch = Book_State().reader.launch;
+    // 宿主给的下标无效时按文档目录显示，不要拿它去索引。
+    const HostToc* host = launch.host_toc && launch.host_toc->Valid() ? &*launch.host_toc : nullptr;
+    int Count() const {
+        return host ? static_cast<int>(host->toc->entries.size()) : Session().TocCount();
+    }
+    int Current() const {
+        return host ? host->index : Session().CurrentTocIndex();
+    }
+    bool Home() const {
+        return !host && Session().TocStartsAfterFirstPage();
+    }
+    bool Building() const {
+        return !host && Session().LiveRelayoutPending();
+    }
+    struct EntryView {
+        const char* title;
+        bool selectable;
+    };
+    EntryView At(int index) const {
+        if (host) {
+            return {host->toc->entries[index].title.c_str(), host->toc->entries[index].selectable};
+        }
+        const auto* entry = Session().TocAt(index);
+        return {entry ? entry->title.c_str() : "", true};
+    }
+    int Adjacent(int direction) const {
+        if (host) {
+            return host->Adjacent(direction);
+        }
+        const int index = Current() + direction;
+        return index >= 0 && index < Count() ? index : -1;
+    }
+};
 static int s_toc_items = 0;                       // 包含各页首页入口的显示项总数
 static bool s_toc_home = false;                   // 目录页是否为首页入口预留一行
 static bool s_toc_building = false;
@@ -258,9 +296,9 @@ static void SheetScrollEnd(lv_event_t* e) {
         settings.reader_sheet_scrolling = false;
         EpdSetUiScrolling(false);
         const auto& session = Book_State().reader.session;
+        const SheetToc toc;
         if (tab == 0 && session &&
-            (s_toc_count != session->TocCount() || s_toc_building != session->LiveRelayoutPending() ||
-             s_toc_home != session->TocStartsAfterFirstPage())) {
+            (s_toc_count != toc.Count() || s_toc_building != toc.Building() || s_toc_home != toc.Home())) {
             RequestSettingsSheetPaint();
         }
     }
@@ -275,14 +313,18 @@ static bool SheetNavigationReady() {
     return !st.reader.deferred_cleanup && !st.reader.standby_paused;
 }
 
-static void SheetJumpAsync(void* data) {
+static void SheetJump(BookSession::NavigationKind kind, int target) {
     if (!SheetNavigationReady()) {
         return;
     }
-    const int encoded = static_cast<int>(reinterpret_cast<intptr_t>(data));
-    const bool progress = encoded >= kSheetProgressBase;
-    const auto kind = progress ? BookSession::NavigationKind::kProgress : BookSession::NavigationKind::kToc;
-    const int target = progress ? encoded - kSheetProgressBase : encoded;
+    const SheetToc toc;
+    // 宿主目录由宿主自己打开章节；进度跳转与文档章节跳转仍交给文档会话。
+    if (kind == BookSession::NavigationKind::kToc && toc.host) {
+        if (toc.host->Select(target)) {
+            HideReadChrome();
+        }
+        return;
+    }
     const bool ok = RequestReaderNavigation(kind, target);
     if (ok) {
         HideReadChrome();
@@ -290,9 +332,18 @@ static void SheetJumpAsync(void* data) {
     }
 }
 
+static void SheetJumpAsync(void* data) {
+    SheetJump(BookSession::NavigationKind::kToc, static_cast<int>(reinterpret_cast<intptr_t>(data)));
+}
+
 static void SheetTocJump(lv_event_t* e) {
     lv_event_stop_bubbling(e);
     BookLvAsync(SheetJumpAsync, lv_event_get_user_data(e));
+}
+
+static void SheetHomeJump(lv_event_t* e) {
+    lv_event_stop_bubbling(e);
+    BookLvAsync([](void*) { SheetJump(BookSession::NavigationKind::kProgress, 0); });
 }
 
 static void SheetChapterAsync(void* data) {
@@ -301,6 +352,14 @@ static void SheetChapterAsync(void* data) {
         return;
     }
     const int delta = static_cast<int>(reinterpret_cast<intptr_t>(data));
+    const SheetToc toc;
+    if (toc.host) {
+        const int target = toc.Adjacent(delta);
+        if (target >= 0) {
+            SheetJump(BookSession::NavigationKind::kToc, target);
+        }
+        return;
+    }
     const auto kind = st.reader.session->IsPageImagesMode() ? BookSession::NavigationKind::kDelta
                                                             : BookSession::NavigationKind::kChapterDelta;
     if (RequestReaderNavigation(kind, delta)) {
@@ -316,7 +375,11 @@ static void SheetChapter(lv_event_t* e) {
 
 static void SheetSeek(lv_event_t* e) {
     const int value = lv_slider_get_value(static_cast<lv_obj_t*>(lv_event_get_target(e)));
-    BookLvAsync(SheetJumpAsync, reinterpret_cast<void*>(static_cast<intptr_t>(kSheetProgressBase + value)));
+    BookLvAsync(
+        [](void* data) {
+            SheetJump(BookSession::NavigationKind::kProgress, static_cast<int>(reinterpret_cast<intptr_t>(data)));
+        },
+        reinterpret_cast<void*>(static_cast<intptr_t>(value)));
 }
 
 static lv_obj_t* SheetSlider(lv_obj_t* parent, int value, int max, int w) {
@@ -1570,13 +1633,43 @@ static bool RefreshSheetFontControls() {
     return true;
 }
 
+// 作者字段常见占位值，统一显示为“未知”。
+static std::string TocAuthorName(const BookSession& session) {
+    std::string name = session.Author();
+    const auto first = name.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+        return LangString_COMMON_UNKNOWN;
+    }
+    name = name.substr(first, name.find_last_not_of(" \t\r\n") - first + 1);
+    if (name == "未知" || name == "未命名" || name == "unknown" || name == "Unknown" || name == "null" ||
+        name == LangString_SETTINGS_FRONTLIGHT_BRIGHTNESS_DEC || name == "　") {
+        return LangString_COMMON_UNKNOWN;
+    }
+    return name;
+}
+
+static int BuildHostTocHead(lv_obj_t* body, int head_w, const SheetToc& toc) {
+    const auto author_name = TocAuthorName(toc.Session());
+    const int head_h = UiSy(112);
+    auto* head = SheetBox(body, head_w, head_h);
+    auto* title = SheetLabel(head, toc.host->toc->title.c_str(), Book_ListFont());
+    lv_obj_set_size(title, head_w, UiSy(68));
+    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+    auto* author = SheetLabel(head, author_name.c_str());
+    lv_obj_set_size(author, head_w, Book_ItemFont()->line_height);
+    lv_label_set_long_mode(author, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(author, 0, UiSy(76));
+    return head_h;
+}
+
 static void BuildSheetToc(lv_obj_t* body) {
     auto& st = Book_State();
     auto& session = *st.reader.session;
+    const SheetToc toc;
     // Chapter metadata is already loaded. Submit the complete card once;
     // flushing a transient hint starts panel power-up during row allocation.
     lv_obj_update_layout(body);
-    const bool landscape = LV_HOR_RES > LV_VER_RES;
+    const bool landscape = !toc.host && LV_HOR_RES > LV_VER_RES;
     const int body_w = lv_obj_get_content_width(body), body_h = lv_obj_get_content_height(body);
     if (landscape) {
         lv_obj_set_layout(body, LV_LAYOUT_NONE);
@@ -1584,46 +1677,41 @@ static void BuildSheetToc(lv_obj_t* body) {
     const int head_w = landscape ? (body_w - 16) / 2 : body_w;
     const int minimum_row = std::max(Book_ListFont()->line_height, Book_ItemFont()->line_height) + UiSy(8);
     const int minimum_head = Book_ListFont()->line_height + Book_ItemFont()->line_height + UiSy(20);
-    const int head_height = landscape
-                                ? body_h
-                                : std::clamp(body_h - TocNavigationHeight() - 10 - BOARD_READER_TOC_ROWS * minimum_row,
-                                             minimum_head, std::max(minimum_head, static_cast<int>(UiSy(184))));
-    auto* head = SheetBox(body, head_w, head_height);
-    const int ch = landscape ? body_h * 3 / 5 : std::max(1, head_height - static_cast<int>(UiSy(12)));
-    const int cw = ch * UiSx(140) / UiSy(172);
-    const auto& info = session.Info();
-    auto* cover = CreateCoverSlot(head, info, cw, ch);
-    lv_obj_align(cover, LV_ALIGN_LEFT_MID, 0, 0);
-    if (!info.path.empty()) {
-        EnqueueListCoverFill(info, CoverFrameInner(cw), CoverFrameInner(ch), cover, &st.settings.reader_sheet_cover);
-        DeferBookDetails(ScheduleListCoverFill, CancelListCoverFill);
-    }
-    auto* title = SheetLabel(head, session.Title().c_str(), Book_ListFont());
-    const int info_x = cw + UiSx(20);
-    const int cover_top = landscape ? (body_h - ch) / 2 : 0;
-    lv_obj_set_width(title, head_w - info_x);
-    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(title, info_x, landscape ? cover_top + ch * 20 / 172 : UiSy(8));
-    if (landscape) {
-        lv_obj_set_height(title, Book_ListFont()->line_height * 2);
-    }
-    std::string author_name = session.Author();
-    const auto first = author_name.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) {
-        author_name = LangString_COMMON_UNKNOWN;
+    int head_height = 0;
+    if (toc.host) {
+        head_height = BuildHostTocHead(body, head_w, toc);
     } else {
-        author_name = author_name.substr(first, author_name.find_last_not_of(" \t\r\n") - first + 1);
+        head_height = landscape
+                          ? body_h
+                          : std::clamp(body_h - TocNavigationHeight() - 10 - BOARD_READER_TOC_ROWS * minimum_row,
+                                       minimum_head, std::max(minimum_head, static_cast<int>(UiSy(184))));
+        auto* head = SheetBox(body, head_w, head_height);
+        const int ch = landscape ? body_h * 3 / 5 : std::max(1, head_height - static_cast<int>(UiSy(12)));
+        const int cw = ch * UiSx(140) / UiSy(172);
+        const auto& info = session.Info();
+        auto* cover = CreateCoverSlot(head, info, cw, ch);
+        lv_obj_align(cover, LV_ALIGN_LEFT_MID, 0, 0);
+        if (!info.path.empty()) {
+            EnqueueListCoverFill(info, CoverFrameInner(cw), CoverFrameInner(ch), cover, &st.settings.reader_sheet_cover);
+            DeferBookDetails(ScheduleListCoverFill, CancelListCoverFill);
+        }
+        auto* title = SheetLabel(head, session.Title().c_str(), Book_ListFont());
+        const int info_x = cw + UiSx(20);
+        const int cover_top = landscape ? (body_h - ch) / 2 : 0;
+        lv_obj_set_width(title, head_w - info_x);
+        lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+        lv_obj_set_pos(title, info_x, landscape ? cover_top + ch * 20 / 172 : UiSy(8));
+        if (landscape) {
+            lv_obj_set_height(title, Book_ListFont()->line_height * 2);
+        }
+        const auto author_name = TocAuthorName(session);
+        auto* author = SheetLabel(head, author_name.c_str());
+        lv_obj_set_size(author, head_w - info_x, Book_ItemFont()->line_height);
+        lv_label_set_long_mode(author, LV_LABEL_LONG_DOT);
+        lv_obj_set_pos(author, info_x,
+                       landscape ? cover_top + ch - Book_ItemFont()->line_height - 6
+                                 : head_height - Book_ItemFont()->line_height - UiSy(8));
     }
-    if (author_name == "未知" || author_name == "未命名" || author_name == "unknown" || author_name == "Unknown" ||
-        author_name == "null" || author_name == LangString_SETTINGS_FRONTLIGHT_BRIGHTNESS_DEC || author_name == "　") {
-        author_name = LangString_COMMON_UNKNOWN;
-    }
-    auto* author = SheetLabel(head, author_name.c_str());
-    lv_obj_set_size(author, head_w - info_x, Book_ItemFont()->line_height);
-    lv_label_set_long_mode(author, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(author, info_x,
-                   landscape ? cover_top + ch - Book_ItemFont()->line_height - 6
-                             : head_height - Book_ItemFont()->line_height - UiSy(8));
     lv_obj_update_layout(body);
     const int width = landscape ? (body_w - 16) / 2 : body_w;
     auto* list = SheetPagedList(body, width, landscape ? body_h : std::max<int>(1, body_h - head_height));
@@ -1635,8 +1723,8 @@ static void BuildSheetToc(lv_obj_t* body) {
         lv_obj_set_style_bg_opa(divider, LV_OPA_COVER, 0);
     }
     s_toc_list = list;
-    s_toc_count = session.TocCount();
-    s_toc_home = session.TocStartsAfterFirstPage();
+    s_toc_count = toc.Count();
+    s_toc_home = toc.Home();
     lv_obj_set_layout(list, LV_LAYOUT_NONE);
     lv_obj_set_style_pad_bottom(list, 0, 0);
     const int list_height = ScreenContentSize(list).height;
@@ -1644,11 +1732,11 @@ static void BuildSheetToc(lv_obj_t* body) {
     const int chapters_per_page = s_toc_page_rows - (s_toc_home ? 1 : 0);
     const int home_rows = s_toc_home ? (s_toc_count + chapters_per_page - 1) / chapters_per_page : 0;
     s_toc_items = s_toc_count + home_rows;
-    s_toc_building = session.LiveRelayoutPending();
+    s_toc_building = toc.Building();
     s_toc_first = -1;
     s_toc_height = std::max(1, list_height / s_toc_page_rows);
     if (!s_toc_count) {
-        Book_ShowMessage(list, session.LiveRelayoutPending() ? LangString_BOOK_TOC_BUILDING : LangString_BOOK_TOC_EMPTY,
+        Book_ShowMessage(list, toc.Building() ? LangString_BOOK_TOC_BUILDING : LangString_BOOK_TOC_EMPTY,
                          Book_ItemFont());
         return;
     }
@@ -1666,7 +1754,7 @@ static void BuildSheetToc(lv_obj_t* body) {
         s_toc_rows.push_back(row);
     }
     if (st.settings.reader_scroll[0] < 0) {
-        const int current = std::max(0, session.CurrentTocIndex());
+        const int current = std::max(0, toc.Current());
         const int display = s_toc_home ? current / chapters_per_page * s_toc_page_rows : current;
         st.settings.reader_scroll[0] = display * s_toc_height;
     }
@@ -1689,40 +1777,54 @@ static void BindTocRows() {
     s_toc_binding = true;
     s_toc_first = first;
     auto& session = *Book_State().reader.session;
+    const SheetToc toc;
     const int width = ScreenContentSize(s_toc_list).width;
-    const int current_chapter = session.CurrentTocIndex();
+    const int current_chapter = toc.Current();
     const bool at_home = s_toc_home && session.ChapterIndex() == 0 && session.CurrentPage() == 0;
-    const char* home_title = s_toc_home ? session.TocHomeTitle() : nullptr;
+    const char* home_title = s_toc_home ? session.TocHomeTitle() : "";
     for (size_t slot = 0; slot < s_toc_rows.size(); ++slot) {
         const int display = first + static_cast<int>(slot);
         const int page = display / s_toc_page_rows;
         const int page_row = display % s_toc_page_rows;
         const bool home = s_toc_home && page_row == 0;
         const int i = s_toc_home ? page * (s_toc_page_rows - 1) + page_row - 1 : display;
-        const auto* entry = home ? nullptr : session.TocAt(i);
-        if (!home && !entry) {
+        auto* row = s_toc_rows[slot];
+        if (!home && (i < 0 || i >= toc.Count())) {
+            lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
             continue;
         }
-        const char* title = home ? home_title : entry->title.c_str();
+        const auto entry = home ? SheetToc::EntryView{home_title, true} : toc.At(i);
+        const char* title = entry.title;
         std::string ordinal, name;
-        const bool split = !home && SplitChapterHeading(entry->title, ordinal, name);
+        const bool split = !home && entry.selectable && SplitChapterHeading(entry.title, ordinal, name);
         const bool current = home ? at_home : !at_home && i == current_chapter;
         const auto* font = current ? UiFont(UiFontRole::LargeEmphasis) : Book_ItemFont();
+        if (!entry.selectable) {
+            font = Book_HeadingFont();  // 卷标题比章节粗，且不可点。
+        }
         const int ordinal_w =
             split
                 ? std::min(width / 2, std::max<int>(UiSx(90), ScreenMeasureTextWidth(font, ordinal.c_str()) + UiSx(12)))
                 : 0;
         const int text_w = width - ordinal_w - UiSx(16);
-        auto* row = s_toc_rows[slot];
         lv_obj_remove_flag(row, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_y(row, display * s_toc_height);
         lv_obj_remove_event_cb(row, SheetTocJump);
-        const int target = home ? kSheetProgressBase : i;
-        lv_obj_add_event_cb(row, SheetTocJump, LV_EVENT_CLICKED,
-                            reinterpret_cast<void*>(static_cast<intptr_t>(target)));
+        lv_obj_remove_event_cb(row, SheetHomeJump);
+        if (entry.selectable) {
+            lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(row, home ? SheetHomeJump : SheetTocJump, LV_EVENT_CLICKED,
+                                reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+        } else {
+            lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        }
         lv_obj_set_style_radius(row, 0, 0);
-        lv_obj_set_style_border_side(row, page_row == s_toc_page_rows - 1 ? LV_BORDER_SIDE_NONE : LV_BORDER_SIDE_BOTTOM,
-                                     0);
+        lv_obj_set_style_border_side(
+            row,
+            entry.selectable
+                ? (page_row == s_toc_page_rows - 1 ? LV_BORDER_SIDE_NONE : LV_BORDER_SIDE_BOTTOM)
+                : static_cast<lv_border_side_t>(LV_BORDER_SIDE_TOP | LV_BORDER_SIDE_BOTTOM),
+            0);
         auto* text = lv_obj_get_child(row, 0);
         lv_obj_set_style_text_font(text, font, 0);
         lv_obj_set_size(text, text_w, font->line_height);
@@ -2209,9 +2311,9 @@ static void BuildSheetDuration(lv_obj_t* body) {
     s_progress_slider = slider;
     lv_obj_add_event_cb(slider, SheetSeek, LV_EVENT_RELEASED, nullptr);
     const bool ready = SheetNavigationReady();
-    SetSheetBtnEnabled(prev, ready && (comic ? session.HasPrevPage() : session.CurrentTocIndex() > 0));
-    SetSheetBtnEnabled(next,
-                       ready && (comic ? session.HasNextPage() : session.CurrentTocIndex() + 1 < session.TocCount()));
+    const SheetToc toc;
+    SetSheetBtnEnabled(prev, ready && (comic ? session.HasPrevPage() : toc.Adjacent(-1) >= 0));
+    SetSheetBtnEnabled(next, ready && (comic ? session.HasNextPage() : toc.Adjacent(1) >= 0));
     if (!ready) {
         lv_obj_add_state(slider, LV_STATE_DISABLED);
     }
@@ -2746,8 +2848,8 @@ bool RefreshReadingSheetInPlace() {
         return false;
     }
     if (s_live_tab == 0) {
-        if (!st.reader.session || !s_toc_count || st.reader.session->TocCount() != s_toc_count ||
-            st.reader.session->TocStartsAfterFirstPage() != s_toc_home) {
+        const SheetToc toc;
+        if (!st.reader.session || !s_toc_count || toc.Count() != s_toc_count || toc.Home() != s_toc_home) {
             return false;
         }
         s_toc_first = -1;
@@ -2816,11 +2918,11 @@ bool RefreshReadingSheetInPlace() {
         if (s_progress_slider) {
             lv_slider_set_value(s_progress_slider, session.ReadingProgressX10(), LV_ANIM_OFF);
             const bool ready = SheetNavigationReady();
-            SetSheetBtnEnabled(s_chapter_prev, ready && (session.IsPageImagesMode() ? session.HasPrevPage()
-                                                                                    : session.CurrentTocIndex() > 0));
-            SetSheetBtnEnabled(s_chapter_next, ready && (session.IsPageImagesMode()
-                                                             ? session.HasNextPage()
-                                                             : session.CurrentTocIndex() + 1 < session.TocCount()));
+            const SheetToc toc;
+            SetSheetBtnEnabled(s_chapter_prev,
+                               ready && (session.IsPageImagesMode() ? session.HasPrevPage() : toc.Adjacent(-1) >= 0));
+            SetSheetBtnEnabled(s_chapter_next,
+                               ready && (session.IsPageImagesMode() ? session.HasNextPage() : toc.Adjacent(1) >= 0));
             if (ready) {
                 lv_obj_remove_state(s_progress_slider, LV_STATE_DISABLED);
             } else {
