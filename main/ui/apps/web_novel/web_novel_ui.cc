@@ -92,10 +92,10 @@ lv_obj_t* Link(lv_obj_t* parent, const std::string& text, Action action, bool en
 }
 lv_obj_t* Option(lv_obj_t* parent, const std::string& title, Action action, bool selected = false) {
     auto* callback = new Action(std::move(action));
-    auto* button = SettingsCreateSelectableOption(parent, title.c_str(), ActionClicked,
+    auto* button = ScreenCreateSelectableOption(parent, title.c_str(), ActionClicked,
                                                   reinterpret_cast<intptr_t>(callback));
     lv_obj_add_event_cb(button, ActionDeleted, LV_EVENT_DELETE, callback);
-    SettingsStyleSelectable(button, lv_obj_get_child(button, 0), selected);
+    ScreenStyleSelectable(button, lv_obj_get_child(button, 0), selected);
     return button;
 }
 void Header(lv_obj_t* content, const Page& page, const Actions& actions) {
@@ -104,7 +104,7 @@ void Header(lv_obj_t* content, const Page& page, const Actions& actions) {
     lv_obj_set_style_max_width(heading, LV_PCT(45), 0);
     lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
     auto* status = Text(header, page.message);
-    auto* small = UiFont(UiFontRole::Compact);
+    auto* small = UiFont(UiFontRole::Caption);
     lv_obj_set_style_text_font(status, small ? small : UiFont(), 0);
     lv_obj_set_width(status, 0);
     lv_obj_set_height(status, small ? small->line_height : UiFont()->line_height);
@@ -120,7 +120,7 @@ void Header(lv_obj_t* content, const Page& page, const Actions& actions) {
     }
 }
 void Tabs(lv_obj_t* content, const Page& page, const Actions& actions) {
-    auto* row = Row(content, kSettingsOptionH);
+    auto* row = Row(content, kScreenOptionH);
     for (const auto& [view, label] : {
              std::pair{View::Recent, LangString_WEB_NOVEL_TAB_RECENT},
              std::pair{View::Folders, LangString_WEB_NOVEL_TAB_FAVORITES}}) {
@@ -138,7 +138,7 @@ void Tabs(lv_obj_t* content, const Page& page, const Actions& actions) {
     }
 }
 void Translation(lv_obj_t* content, const Page& page, const Actions& actions) {
-    auto* row = Row(content, kSettingsOptionH);
+    auto* row = Row(content, kScreenOptionH);
     for (const auto& translation : page.translations) {
         const std::string mode = translation.id;
         auto* option = Option(
@@ -204,7 +204,7 @@ void List(lv_obj_t* content, const Page& page, const Actions& actions) {
     lv_obj_set_flex_grow(list, 1);
     lv_obj_set_style_pad_row(list, 0, 0);
     if (!recent) {
-        auto* toolbar = Row(frame, kSettingsOptionH);
+        auto* toolbar = Row(frame, kScreenOptionH);
         lv_obj_set_style_border_side(toolbar, LV_BORDER_SIDE_TOP, 0);
         lv_obj_set_style_border_width(toolbar, UiSx(1), 0);
         lv_obj_set_style_border_color(toolbar, lv_color_black(), 0);
@@ -239,7 +239,7 @@ void List(lv_obj_t* content, const Page& page, const Actions& actions) {
                 lv_obj_set_width(title, LV_PCT(100));
                 recent_labels.emplace_back(title, UiFont());
                 if (!item.resume_title.empty()) {
-                    auto* small = UiFont(UiFontRole::Compact);
+                    auto* small = UiFont(UiFontRole::Caption);
                     auto* chapter_font = small ? small : UiFont();
                     auto* chapter = Text(row, item.resume_title);
                     lv_obj_set_style_text_font(chapter, chapter_font, 0);
@@ -316,8 +316,9 @@ void Settings(lv_obj_t* content, const Page& page, const Actions& actions) {
     auto* login = Option(account, LangString_WEB_NOVEL_PHONE_SETUP, actions.login);
     lv_obj_set_style_pad_left(login, UiSx(38), 0);
     auto* icon = Text(login, FONT_AWESOME_WIFI);
+    lv_obj_add_flag(icon, LV_OBJ_FLAG_FLOATING);
     lv_obj_set_style_text_font(icon, &font_awesome_30_1, 0);
-    lv_obj_align(icon, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_align(icon, LV_ALIGN_LEFT_MID, -UiSx(28), 0);
     if (page.busy)
         lv_obj_add_state(login, LV_STATE_DISABLED);
     auto* logout = Option(account, LangString_WEB_NOVEL_LOGOUT, actions.logout);
@@ -330,7 +331,7 @@ void Settings(lv_obj_t* content, const Page& page, const Actions& actions) {
     lv_obj_set_style_pad_top(reading, UiSy(16), 0);
     Text(reading, LangString_WEB_NOVEL_READING_EXPERIENCE, true);
     Text(reading, LangString_WEB_NOVEL_PREFETCH);
-    auto* choices = Row(reading, kSettingsOptionH);
+    auto* choices = Row(reading, kScreenOptionH);
     for (bool enabled : {true, false}) {
         auto* button = Option(
             choices, enabled ? LangString_WEB_NOVEL_ON : LangString_WEB_NOVEL_OFF,
@@ -348,7 +349,7 @@ void Settings(lv_obj_t* content, const Page& page, const Actions& actions) {
     auto* summary = Text(cache, page.cache_summary.empty() ? LangString_WEB_NOVEL_CACHE_HINT
                                                            : page.cache_summary);
     FitLeft(summary, DISPLAY_CONTENT_W - 2 * kPad, UiFont()->line_height);
-    auto* buttons = Row(cache, kSettingsOptionH);
+    auto* buttons = Row(cache, kScreenOptionH);
     for (const auto& choice : {
              std::pair{LangString_WEB_NOVEL_CACHE_MEASURE, actions.measure_cache},
              std::pair{LangString_WEB_NOVEL_CACHE_CLEAR, actions.clear_cache}}) {
@@ -367,14 +368,8 @@ void Login(lv_obj_t* content, const Page& page, const Actions& actions) {
     lv_obj_set_flex_grow(center, 1);
     if (!page.qr_url.empty()) {
         const lv_coord_t side = UiSx(240);
-        auto* frame = UiCreateQrFrame(center, side);
-        lv_obj_center(frame);
-        auto* qr = lv_qrcode_create(frame);
-        lv_qrcode_set_size(qr, side);
-        lv_qrcode_set_dark_color(qr, lv_color_black());
-        lv_qrcode_set_light_color(qr, lv_color_white());
-        lv_qrcode_set_quiet_zone(qr, true);
-        lv_obj_center(qr);
+        auto* qr = UiCreateQrCode(center, side);
+        lv_obj_center(lv_obj_get_parent(qr));
         lv_qrcode_update(qr, page.qr_url.data(), page.qr_url.size());
         auto* hint = Text(content, LangString_WEB_NOVEL_SCAN_SETUP);
         lv_obj_set_width(hint, LV_PCT(100));

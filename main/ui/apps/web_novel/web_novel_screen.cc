@@ -11,6 +11,7 @@
 #include "ui/apps/book/book_screen.h"
 #include "ui/common/widgets/screen_common.h"
 #include "ui/common/runtime/screen_common_nav.h"
+#include "ui/common/runtime/lvgl/ui_dispatch.h"
 #include "ui/common/runtime/input/vk_key_handler.h"
 #include "sysmgmt/power/standby_presentation.h"
 #include "ui/common/drawing/font/ui_fonts.h"

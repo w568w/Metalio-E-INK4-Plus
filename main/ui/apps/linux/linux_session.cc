@@ -1,6 +1,7 @@
 #include "linux_session.h"
 #include "linux_vm.h"
 #include "boards/common/storage/sd_access.h"
+#include "infra/tasks/task_create.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -140,7 +141,7 @@ void Launch(const std::shared_ptr<Session>& session)
 {
     if (!session->Ready()) { session->Fail(Failure::Queue); session->done = true; return; }
     auto* request = new std::shared_ptr<Session>(session);
-    if (xTaskCreate(Worker, "linux_vm", kStackBytes, request, 1, nullptr) != pdPASS) {
+    if (FirmwareCreateTask(Worker, "linux_vm", kStackBytes, request, 1, nullptr, tskNO_AFFINITY, 0) != pdPASS) {
         delete request;
         session->Fail(Failure::Task);
         session->done = true;
