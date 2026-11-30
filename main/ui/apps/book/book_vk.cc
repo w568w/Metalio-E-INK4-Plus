@@ -277,6 +277,9 @@ static std::optional<SdAccessTransaction> s_reader_standby_hold;  // 资源收�
 
 void BookScreen::OnEnterStandby() {
     BookAudiobookLeaveReader();
+    if (Book_State().reader.HasHost() && Book_State().reader.launch.suspending) {
+        Book_State().reader.launch.suspending();
+    }
     StopReaderAutoOrient();
     s_ttf_return_after_standby |= Book_State().ttf.ttf_mode != BookUiState::TtfMode::kNone;
     TtfPanelClose();

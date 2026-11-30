@@ -10,6 +10,9 @@ const lv_font_t* Book_ListFont();
 /** @brief 书库列表的正文角色字体 */
 const lv_font_t* Book_ItemFont();
 
+/** @brief 卷标题等分组行字体 */
+const lv_font_t* Book_HeadingFont();
+
 /** @brief 获取正文 TTF/OTF 或 .ef 字体，加载失败时回退默认字体。 */
 const lv_font_t* BookFont();
 

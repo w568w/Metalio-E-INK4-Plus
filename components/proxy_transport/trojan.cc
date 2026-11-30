@@ -12,7 +12,6 @@
 #if !CONFIG_IDF_TARGET_LINUX
 #include <lwip/sockets.h>
 #else
-#include <poll.h>
 #include <arpa/inet.h>
 #endif
 #else
@@ -73,20 +72,23 @@ public:
             destination.host.find('\0') != std::string::npos || !destination.port)
             return {nullptr, -EINVAL};
         std::array<uint8_t, 16> address{};
-        std::string request;
-        if (psa_crypto_init() != PSA_SUCCESS)
-            return {nullptr, -EIO};
-        std::array<uint8_t, 28> hash{};
-        size_t hash_size = 0;
-        if (psa_hash_compute(PSA_ALG_SHA_224, reinterpret_cast<const uint8_t*>(options_.password.data()),
-                             options_.password.size(), hash.data(), hash.size(), &hash_size) != PSA_SUCCESS ||
-            hash_size != hash.size())
-            return {nullptr, -ENOTSUP};
-        constexpr char hex[] = "0123456789abcdef";
-        for (uint8_t byte : hash) {
-            request += hex[byte >> 4];
-            request += hex[byte & 15];
+        if (password_hex_.empty()) {
+            if (psa_crypto_init() != PSA_SUCCESS)
+                return {nullptr, -EIO};
+            std::array<uint8_t, 28> hash{};
+            size_t hash_size = 0;
+            if (psa_hash_compute(PSA_ALG_SHA_224, reinterpret_cast<const uint8_t*>(options_.password.data()),
+                                 options_.password.size(), hash.data(), hash.size(), &hash_size) != PSA_SUCCESS ||
+                hash_size != hash.size())
+                return {nullptr, -ENOTSUP};
+            constexpr char hex[] = "0123456789abcdef";
+            password_hex_.reserve(hash.size() * 2);
+            for (uint8_t byte : hash) {
+                password_hex_ += hex[byte >> 4];
+                password_hex_ += hex[byte & 15];
+            }
         }
+        std::string request = password_hex_;
         request += "\r\n\x01"; // CONNECT; Trojan has no server acknowledgement
         if (inet_pton(AF_INET, destination.host.c_str(), address.data()) == 1) {
             request += '\x01';
@@ -120,6 +122,7 @@ public:
 private:
     TrojanOptions options_;
     std::unique_ptr<Dialer> upstream_;
+    std::string password_hex_;
 };
 } // namespace
 std::unique_ptr<Dialer> MakeTrojanDialer(TrojanOptions options, std::unique_ptr<Dialer> upstream) {
