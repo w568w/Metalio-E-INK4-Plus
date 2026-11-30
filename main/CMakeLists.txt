@@ -412,6 +412,7 @@ idf_component_register(
         "infra/storage/key_bindings.cc"
         "infra/storage/sd_layout.cc"
         "infra/storage/sd_data_layout.cc"
+        "infra/storage/sd_file.cc"
         "infra/storage/sd_file_commit.cc"
         "ui/common/runtime/haptic_feedback.cc"
 

@@ -15,6 +15,7 @@
 #include <mbedtls/md.h>
 #include "sd_data_layout.h"
 #include "file_write.h"
+#include "sd_file.h"
 #include "sd_file_commit.h"
 #include "sd_paths.h"
 #include "boards/common/storage/sd_access.h"
@@ -203,7 +204,7 @@ static std::string SdDataStoredPath(const char* root, const std::string& key, co
 
 static bool SdDataEnsureParent(const std::string& path) {
     const auto slash = path.find_last_of('/');
-    if (slash == std::string::npos || !SdEnsureDir(path.substr(0, slash).c_str())) {
+    if (slash == std::string::npos || !sd_file::EnsurePath(path.substr(0, slash))) {
         ESP_LOGE(SdData_TAG, "auxiliary parent unavailable errno=%d", errno);
         return false;
     }
@@ -427,9 +428,22 @@ static void SdDataRelocateFile(const std::string& source, const std::string& tar
 }
 
 std::string SdDataBookPath(const char* book, const char* suffix) {
-    std::string relative;
-    if (!suffix || !SdDataRelative(book, SD_PATH_BOOKS, relative)) {
+    if (!suffix) {
         return {};
+    }
+    std::string relative;
+    const bool local_library = SdDataRelative(book, SD_PATH_BOOKS, relative);
+    const bool temporary = !std::strcmp(suffix, ".pos") || !std::strcmp(suffix, ".bmk");
+    if (!local_library) {
+        // 外部来源限于应用数据目录；存档键仍沿用挂载点相对路径以兼容已有数据。
+        if (!SdDataRelative(book, SD_APP_ROOT, relative)) {
+            return {};
+        }
+        if (!SdDataRelative(book, SD_MOUNT_POINT, relative)) {
+            return {};
+        }
+        const auto root = std::string(SdDataBookRoot(suffix)) + "/external";
+        return SdDataSelectStoredPath(root.c_str(), SdDataKey(relative), suffix, temporary);
     }
     const auto key = SdDataKey(relative);
     if (SdDataIsReadingRecord(suffix)) {
@@ -443,7 +457,6 @@ std::string SdDataBookPath(const char* book, const char* suffix) {
         }
     }
     bool ok = true;
-    const bool temporary = !std::strcmp(suffix, ".pos") || !std::strcmp(suffix, ".bmk");
     const auto legacy = SdDataLegacyBookPath(book, suffix);
     const bool old = SdDataHasData(legacy, temporary, ok);
     if (!ok) {
