@@ -303,16 +303,26 @@ int main(int argc, char** argv) {
     assert(ungrouped.items.at(0).id == "99");
     const auto& web_book = first.items.at(0);
     const auto web_dir = novalpie.LoadDirectory(web_book);
-    assert(web_dir.error.empty() && web_dir.items.size() == 2 && web_dir.remote == "93");
-    assert(novalpie.Resume(web_book, web_dir) == "93");
+    assert(web_dir.error.empty() && web_dir.items.size() == 2 && web_dir.remote == "93" && web_dir.remote_fresh);
+    auto rec = novalpie.ReconcileProgress(web_book, web_dir);
+    assert(rec.decision == web_novel::ProgressDecision::UseRemote && rec.chapter == "93");
+    assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"93", "93", false}));
     novalpie_progress_status = 503;
-    assert(novalpie.Resume(web_book, novalpie.LoadDirectory(web_book)) == "93");
+    auto offline_dir = novalpie.LoadDirectory(web_book);
+    assert(!offline_dir.remote_fresh);
+    rec = novalpie.ReconcileProgress(web_book, offline_dir);
+    assert(rec.decision == web_novel::ProgressDecision::KeepLocal && rec.chapter == "93");
     novalpie_progress_status = 200;
     novalpie_progress_chapter = "99999"; // 服务器记录的章节已经从目录删除。
-    assert(novalpie.Resume(web_book, novalpie.LoadDirectory(web_book)) == "93");
+    rec = novalpie.ReconcileProgress(web_book, novalpie.LoadDirectory(web_book));
+    assert(rec.decision == web_novel::ProgressDecision::KeepLocal && rec.chapter == "93");
     novalpie_progress_chapter = "91";
-    assert(novalpie.Resume(web_book, novalpie.LoadDirectory(web_book)) == "91");
+    rec = novalpie.ReconcileProgress(web_book, novalpie.LoadDirectory(web_book));
+    assert(rec.decision == web_novel::ProgressDecision::UseRemote && rec.chapter == "91");
+    assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"91", "91", false}));
     novalpie_progress_chapter = "93";
+    rec = novalpie.ReconcileProgress(web_book, novalpie.LoadDirectory(web_book));
+    assert(rec.decision == web_novel::ProgressDecision::UseRemote && rec.chapter == "93");
     const auto& web_chapter = web_dir.items.at(0);
     const auto rejected = web_novel::Download(novalpie, web_book, web_chapter, "");
     assert(rejected.error == LangString_NOVALPIE_READER_SESSION_DENIED);
@@ -347,25 +357,42 @@ int main(int argc, char** argv) {
     const int requests_before_offline = http_requests;
     assert(novalpie.Shown(web_book, web_chapter));
     assert(http_requests == requests_before_offline);
-    assert(novalpie.Resume(web_book, web_dir) == "91");
+    // 离线读了 91（base=93, dirty=true），此时远端仍是 93：联网后属于情形 3（PushLocal），不冲突。
+    assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"91", "93", true}));
+    rec = novalpie.ReconcileProgress(web_book, web_dir, false);
+    assert(rec.decision == web_novel::ProgressDecision::PushLocal && rec.chapter == "91");
     novalpie.network_present = [] { return true; };
     fail_novalpie_progress = true;
     assert(!novalpie.Shown(web_book, web_chapter));
-    assert(novalpie.Resume(web_book, web_dir) == "91");
+    assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"91", "93", true}));
     fail_novalpie_progress = false;
-    assert(novalpie.Shown(web_book, web_chapter));
+    // 情形 3 自动补推成功后清 dirty 且推进 base=91。
+    rec = novalpie.ReconcileProgress(web_book, web_dir, true);
+    assert(rec.decision == web_novel::ProgressDecision::PushLocal && rec.chapter == "91");
     assert(last_method == "POST" && last_url == "https://novalpie.cc/api/reader/progress");
     assert(last_content_type == "application/json" && last_body == R"({"novel_id":90,"chapter_id":91})");
-    assert(web_novel::Text(web_novel::Parse(novalpie.Last(web_book)).get(), "chapter") == "91");
+    assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"91", "91", false}));
+    // 情形 4（真冲突）：旧格式 pending=true 迁移后 base=""，与远端 93 冲突；用户选云端或本机均能收敛。
+    assert(novalpie.Save(novalpie.ProgressPath(web_book), R"({"chapter":"91","pending":true})"));
+    assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"91", "", true}));
+    rec = novalpie.ReconcileProgress(web_book, web_dir, true);
+    assert(rec.decision == web_novel::ProgressDecision::Conflict && rec.chapter == "91");
+    assert(novalpie.AcceptRemoteProgress(web_book, web_dir.items.at(1)));
+    assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"93", "93", false}));
+    assert(novalpie.SaveProgress(web_book, {"91", "90", true}));
+    assert(novalpie.Shown(web_book, web_chapter, true));
+    assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"91", "91", false}));
     const int before_bad_id = http_requests;
     assert(!novalpie.Shown(web_book, {"not-a-number", "bad", false}));
     assert(novalpie.error == LangString_WEB_NOVEL_HTTP_INVALID_REQUEST && http_requests == before_bad_id);
+    // 恢复为干净状态 91，验证下一轮同步到远端 93。
+    assert(novalpie.SaveProgress(web_book, {"91", "91", false}));
     web_novel::NovalpieService restored;
     assert(restored.Init() && restored.Username() == "reader1");
     restored.network_ready = [] { return false; };
     const int before_restore = http_requests;
     auto restored_dir = restored.LoadDirectory(web_book, web_novel::FetchPolicy::PreferCache);
-    assert(restored_dir.error.empty() && restored_dir.items.size() == 2);
+    assert(restored_dir.error.empty() && restored_dir.items.size() == 2 && !restored_dir.remote_fresh);
     assert(restored_dir.items[1].id == "93" && http_requests == before_restore);
     // 在 Novalpie 修改共享代理后，Novelia 重新 Init 即可看到新代理。
     auto updated_node = web_novel::Parse(R"({"action":"configure","server":"shared-v2.example","port":8443,"proxy_enabled":true})");
@@ -373,7 +400,8 @@ int main(int argc, char** argv) {
     assert(service.Init());
     assert(web_novel::Text(web_novel::Parse(service.PublicConfig()).get(), "server") == "shared-v2.example");
     assert(service.Read(service.Root() + "/config.json") == saved_config);
-    assert(novalpie.Resume(web_book, web_dir) == "93");
+    rec = novalpie.ReconcileProgress(web_book, web_dir);
+    assert(rec.decision == web_novel::ProgressDecision::UseRemote && rec.chapter == "93");
     assert(novalpie.ImportSession("reader-two"));
     assert(novalpie.Last(web_book).empty());
     novalpie_session_allowed = false;
@@ -501,7 +529,13 @@ int main(int argc, char** argv) {
     assert(service.Shown(book, next_chapter));
     assert(service.error.empty());
     assert(http_requests == before_offline);
-    assert(web_novel::Text(web_novel::Parse(service.Last(book)).get(), "chapter") == next_chapter.id);
+    assert(service.LoadProgress(book) == (web_novel::ProgressState{next_chapter.id, illustrated.id, true}));
+    // Novelia 旧格式（无 base/dirty）加载为已同步状态，遇到远端前进时采用远端而不倒退覆盖。
+    const web_novel::Directory novelia_dir{{illustrated, next_chapter}, "n1", next_chapter.id, {}, true};
+    assert(service.Save(service.ProgressPath(book), R"({"chapter":")" + illustrated.id + R"("})"));
+    auto nrec = service.ReconcileProgress(book, novelia_dir, true);
+    assert(nrec.decision == web_novel::ProgressDecision::UseRemote && nrec.chapter == next_chapter.id);
+    assert(service.LoadProgress(book) == (web_novel::ProgressState{next_chapter.id, next_chapter.id, false}));
 
     // 兼容旧版：共享代理文件不存在时，从 Novelia 旧配置回退读取代理字段。
     assert(std::remove(web_novel::Service::SharedProxyPath().c_str()) == 0);

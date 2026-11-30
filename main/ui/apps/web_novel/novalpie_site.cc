@@ -251,13 +251,16 @@ Directory NovalpieService::LoadDirectory(const Item& book, FetchPolicy policy) {
     }
     // 网页从收藏夹打开时用书架条目的 reading_status；实时进度有可读章节时优先。
     result.remote = ResumeChapter(result.items, book.resume_chapter, Id(detail.json.get(), "lastChapterId"));
+    result.remote_fresh = false;
     if (policy == FetchPolicy::Refresh && !Username().empty()) {
         const auto response = Api("GET", "/reader/progress?novel_id=" + Quote(book.id), {}, false);
         if (!response.error_code && response.status == 200) {
             auto progress = Parse(response.body);
-            const auto* data = Field(progress.get(), "data");
-            result.remote = ResumeChapter(result.items, Id(data ? data : progress.get(), "last_chapter_id"),
-                                          result.remote);
+            if (progress) {
+                const auto* data = Field(progress.get(), "data");
+                result.remote = ResumeChapter(result.items, Id(data ? data : progress.get(), "last_chapter_id"), {});
+                result.remote_fresh = true;
+            }
         }
     }
     return result;
@@ -265,44 +268,27 @@ Directory NovalpieService::LoadDirectory(const Item& book, FetchPolicy policy) {
 std::string NovalpieService::ProgressPath(const Item& novel) const {
     return AccountRoot() + "/progress/" + sd_file::Key(novel.id) + ".json";
 }
-std::string NovalpieService::Resume(const Item& novel, const Directory& directory, bool /*sync*/) {
-    auto saved = Parse(Last(novel));
-    auto local = Text(saved.get(), "chapter");
-    if (!cJSON_IsTrue(Field(saved.get(), "pending")))
-        return ResumeChapter(directory.items, directory.remote, local);
-    return ResumeChapter(directory.items, local, directory.remote);
-}
-bool NovalpieService::Shown(const Item& novel, const Item& chapter) {
-    error.clear();
-    auto value = Object();
-    Set(value.get(), "chapter", chapter.id);
-    cJSON_AddBoolToObject(value.get(), "pending", true);
-    const auto path = ProgressPath(novel);
-    if (!Save(path, Encode(value.get())))
-        return false;
-    if (Text(config.get(), "token").empty())
-        return true;
-    if (!IsValidNumericId(novel.id) || !IsValidNumericId(chapter.id)) {
+PushStatus NovalpieService::PushRemoteProgress(const Item& novel, const std::string& chapter_id, bool wait_for_network) {
+    if (!IsValidNumericId(novel.id) || !IsValidNumericId(chapter_id)) {
         error = LangString_WEB_NOVEL_HTTP_INVALID_REQUEST;
-        return false;
+        return PushStatus::Failed;
     }
     auto body = Object();
     cJSON_AddRawToObject(body.get(), "novel_id", novel.id.c_str());
-    cJSON_AddRawToObject(body.get(), "chapter_id", chapter.id.c_str());
-    auto response = Api("POST", "/reader/progress", Encode(body.get()), false);
+    cJSON_AddRawToObject(body.get(), "chapter_id", chapter_id.c_str());
+    auto response = Api("POST", "/reader/progress", Encode(body.get()), wait_for_network);
     if (response.error_code == -ENETDOWN)
-        return true; // 后台同步仅使用现有连接，离线时保留本地进度。
+        return PushStatus::Offline;
     if (response.error_code != 0 || response.status < 200 || response.status >= 300) {
         error = ApiError(response);
-        return false;
+        return PushStatus::Failed;
     }
     auto reply = Parse(response.body);
     if (cJSON_IsFalse(Field(reply.get(), "success"))) {
         error = LangString_WEB_NOVEL_HTTP_PROTOCOL_ERROR;
-        return false;
+        return PushStatus::Failed;
     }
-    cJSON_DeleteItemFromObjectCaseSensitive(value.get(), "pending");
-    return Save(path, Encode(value.get()));
+    return PushStatus::Ok;
 }
 bool NovalpieService::OpenReaderSession() {
     const auto started = std::chrono::steady_clock::now();

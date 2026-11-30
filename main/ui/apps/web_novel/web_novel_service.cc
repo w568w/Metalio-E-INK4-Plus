@@ -293,7 +293,7 @@ Fetched Service::Fetch(const std::string& path, const std::string& cache_key, Fe
 #ifdef ESP_PLATFORM
             ESP_LOGI("WebNovel", "snapshot cache hit");
 #endif
-            return {std::move(saved), {}};
+            return {std::move(saved), {}, false};
         }
     }
     auto response = Api("GET", path);
@@ -301,13 +301,13 @@ Fetched Service::Fetch(const std::string& path, const std::string& cache_key, Fe
     if (response.error_code == 0 && response.status == 200 && result) {
         // 写入失败记录日志，查询仍返回有效数据。
         Write(cache, response.body);
-        return {std::move(result), {}};
+        return {std::move(result), {}, true};
     }
     auto failure = ApiError(response);
     auto saved = Parse(Read(cache));
     if (saved)
         failure += LangString_WEB_NOVEL_OFFLINE_CACHE;
-    return {std::move(saved), std::move(failure)};
+    return {std::move(saved), std::move(failure), false};
 }
 std::string Service::Username() const {
     return Text(config.get(), "username");
@@ -363,9 +363,77 @@ std::string Service::ProgressPath(const Item& novel) const {
 std::string Service::Last(const Item& novel) {
     return Read(ProgressPath(novel));
 }
-std::string Service::Resume(const Item& novel, const Directory& directory, bool /*sync*/) {
+ProgressState Service::LoadProgress(const Item& novel) {
     auto saved = Parse(Last(novel));
-    return ResumeChapter(directory.items, Text(saved.get(), "chapter"), directory.remote);
+    ProgressState state;
+    if (!saved)
+        return state;
+    state.chapter = Text(saved.get(), "chapter");
+    const auto* base = cJSON_GetObjectItemCaseSensitive(saved.get(), "base");
+    if (base) {
+        state.base = cJSON_IsString(base) ? base->valuestring : "";
+        state.dirty = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(saved.get(), "dirty"));
+    } else if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(saved.get(), "pending"))) {
+        // 旧格式 pending=true：基准未知，联网遇到不同远端时触发询问，不静默覆盖。
+        state.base.clear();
+        state.dirty = true;
+    } else {
+        state.base = state.chapter;
+        state.dirty = false;
+    }
+    return state;
+}
+bool Service::SaveProgress(const Item& novel, const ProgressState& state) {
+    auto value = Object();
+    Set(value.get(), "chapter", state.chapter);
+    Set(value.get(), "base", state.base);
+    cJSON_AddBoolToObject(value.get(), "dirty", state.dirty);
+    return Save(ProgressPath(novel), Encode(value.get()));
+}
+bool Service::PushProgress(const Item& novel, const std::string& chapter_id, ProgressState& state,
+                           bool wait_for_network) {
+    error.clear();
+    if (Text(config.get(), "token").empty())
+        return true;
+    const auto status = PushRemoteProgress(novel, chapter_id, wait_for_network);
+    if (status == PushStatus::Offline)
+        return true; // 离线时保留本地 dirty 状态，等待下次重连补推。
+    if (status != PushStatus::Ok)
+        return false;
+    state.base = chapter_id;
+    state.dirty = false;
+    return SaveProgress(novel, state);
+}
+bool Service::Shown(const Item& novel, const Item& chapter, bool wait_for_network) {
+    error.clear();
+    auto state = LoadProgress(novel);
+    state.chapter = chapter.id;
+    state.dirty = true;
+    if (!SaveProgress(novel, state))
+        return false;
+    return PushProgress(novel, chapter.id, state, wait_for_network);
+}
+ProgressResolution Service::ReconcileProgress(const Item& novel, const Directory& directory, bool allow_push) {
+    auto current = LoadProgress(novel);
+    auto resolved = ResolveProgress(current, directory.remote, directory.remote_fresh, directory.items);
+    if (resolved.decision == ProgressDecision::UseRemote) {
+        SaveProgress(novel, {resolved.chapter, resolved.chapter, false});
+    } else if (resolved.decision == ProgressDecision::KeepLocal && directory.remote_fresh &&
+               resolved.chapter == directory.remote) {
+        ProgressState converged{resolved.chapter, resolved.chapter, false};
+        if (!(converged == current))
+            SaveProgress(novel, converged);
+    } else if (resolved.decision == ProgressDecision::PushLocal && allow_push) {
+        PushProgress(novel, resolved.chapter, current, false);
+    }
+    return resolved;
+}
+bool Service::AcceptRemoteProgress(const Item& novel, const Item& chapter) {
+    error.clear();
+    if (!SaveProgress(novel, {chapter.id, chapter.id, false}))
+        return false;
+    RecordRecent(novel, chapter);
+    return true;
 }
 FormResult ApplyForm(const cJSON* input, Service& service) {
     const auto action = Text(input, "action");
