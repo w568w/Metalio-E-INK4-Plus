@@ -331,6 +331,10 @@ file(GLOB PHONE_SRCS ${APP_SOURCE_GLOB_FLAGS}
     "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/telephony/*.cc"
 )
 
+file(GLOB LINUX_SCREEN_SRCS ${APP_SOURCE_GLOB_FLAGS}
+    "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/linux/*.cc"
+)
+
 file(GLOB READER_SRCS ${APP_SOURCE_GLOB_FLAGS}
     "${CMAKE_CURRENT_SOURCE_DIR}/business/reader/*.cc"
 )
@@ -472,6 +476,7 @@ idf_component_register(
         ${WALLPAPER_SCREEN_SRCS}
         ${STANDBY_SCREEN_SRCS}
         ${PHONE_SRCS}
+        ${LINUX_SCREEN_SRCS}
         ${READER_SRCS}
         ${OTA_UI_SRCS}
         ${HOME_SCREEN_SRCS}

@@ -4,6 +4,7 @@
 #include "config.h"
 #include "assets/lang_config.h"
 #include "assets/lang_app_store.h"
+#include "assets/lang_linux.h"
 #include "ui/common/drawing/adapter/lv_adapter_display.h"
 #include "ui/apps/app_store/app_store_screen.h"
 #include "ui/apps/assistant/assistant_screen.h"
@@ -35,6 +36,7 @@
 #include "ui/apps/standby/standby_screen.h"
 #include "ui/apps/checklist/checklist_screen.h"
 #include "ui/apps/telephony/phone_screen.h"
+#include "ui/apps/linux/linux_screen.h"
 #include "ui/apps/wallpaper/wallpaper_screen.h"
 #include "ui/home/home_screen.h"
 #include "ui/common/runtime/haptic_feedback.h"
@@ -66,6 +68,7 @@ static const UiApplicationEntry kApplications[] = {
     #if !CONFIG_PRODUCT_GLOBAL
     {UiAppId::WorkBuddy, "A:ic_app_home_workbuddy.spng", &kWorkBuddyName, WorkBuddyScreen::Create},
     #endif
+    {UiAppId::Linux, "A:ic_app_home_linux.spng", &LangString_LINUX_TITLE, LinuxScreen::Create},
     {UiAppId::Store, "A:ic_app_home_cloud.spng", &LangString_STORE_TITLE, AppStoreScreen::Create},
     #if BOARD_HAS_CELLULAR_VOICE && !CONFIG_PRODUCT_GLOBAL
     {UiAppId::Phone, "A:ic_app_home_phone.spng", &LangString_HOME_APP_PHONE, PhoneScreen::Create},
