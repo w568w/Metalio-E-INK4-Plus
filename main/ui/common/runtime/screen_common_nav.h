@@ -23,6 +23,8 @@ struct ScreenNavigationConfig {
     bool (*is_standby)() = nullptr; // 待机状态查询，不暴露页面对象
     void (*open_network)() = nullptr; // 状态栏网络操作入口
     void (*poll_navigation)() = nullptr; // 应用装配提供的延后导航入口
+    void (*on_go_home)() = nullptr; // 返回首页时清理应用宿主状态
+    void (*on_cancel)() = nullptr; // 待执行导航被取消时清理应用挂起状态
 };
 
 /** @brief 在系统启动创建页面前绑定应用导航入口。 */

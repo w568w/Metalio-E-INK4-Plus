@@ -53,8 +53,11 @@ Result ReplaceFile(const std::string& source, const std::string& target, const s
     return result;
 }
 Result WriteFile(const std::string& target, const std::string& backup, const void* data, size_t size) {
+    const auto slash = target.find_last_of('/');
+    if (slash == std::string::npos || slash == 0)
+        return {"create_directory", EINVAL};
     const auto temp = target + ".tmp";
-    if (!EnsurePath(target.substr(0, target.find_last_of('/'))))
+    if (!EnsurePath(target.substr(0, slash)))
         return {"create_directory", errno};
     FILE* file = fopen(temp.c_str(), "wb");
     if (!file)
