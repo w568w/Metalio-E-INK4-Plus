@@ -29,6 +29,7 @@ struct SettingsPowerTabPowerUi {
     lv_obj_t* cpu_mode_hint = nullptr;
     lv_obj_t* grace_rows[kNetGraceCount] = {};
     lv_obj_t* standby_off_rows[kStandbyOffCount] = {};
+    lv_obj_t* standby_style_rows[2] = {};
 };
 
 static SettingsPowerTabPowerUi s_ui;
@@ -128,6 +129,13 @@ static void RefreshOptions() {
             SettingsSetListRowCurrent(s_ui.standby_off_rows[i], kPowerPolicyStandbyOffOptionsSec[i] == standby_off_s);
         }
     }
+    const bool standby_clock = pp.GetStandbyClockEnabled();
+    if (s_ui.standby_style_rows[0] != nullptr) {
+        SettingsSetListRowCurrent(s_ui.standby_style_rows[0], !standby_clock);
+    }
+    if (s_ui.standby_style_rows[1] != nullptr) {
+        SettingsSetListRowCurrent(s_ui.standby_style_rows[1], standby_clock);
+    }
 }
 
 static void OnCpuModeClicked(lv_event_t* e) {
@@ -148,6 +156,12 @@ static void OnNetGraceClicked(lv_event_t* e) {
 static void OnStandbyOffClicked(lv_event_t* e) {
     const int sec = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
     PowerPolicy::GetInstance().SetStandbyToShutdownSec(sec);
+    RefreshOptions();
+}
+
+static void OnStandbyStyleClicked(lv_event_t* e) {
+    const bool clock = reinterpret_cast<intptr_t>(lv_event_get_user_data(e)) != 0;
+    PowerPolicy::GetInstance().SetStandbyClockEnabled(clock);
     RefreshOptions();
 }
 
@@ -175,6 +189,15 @@ void SettingsPowerTab_Build(lv_obj_t* page) {
                                                    OnNetGraceClicked, seconds, false);
     }
     SettingsCreateSectionHint(network, LangString_SETTINGS_POWER_NET_GRACE_HINT);
+    auto* standby_style = SettingsCreateSection(page, LangString_SETTINGS_POWER_STANDBY_STYLE_TITLE);
+    auto* standby_style_group = SettingsCreateListGroup(standby_style);
+    s_ui.standby_style_rows[0] =
+        SettingsCreateListRow(standby_style_group, LangString_SETTINGS_POWER_STANDBY_STYLE_CLASSIC, "",
+                              OnStandbyStyleClicked, 0, false);
+    s_ui.standby_style_rows[1] =
+        SettingsCreateListRow(standby_style_group, LangString_SETTINGS_POWER_STANDBY_STYLE_CLOCK, "",
+                              OnStandbyStyleClicked, 1, false);
+    SettingsCreateSectionHint(standby_style, LangString_SETTINGS_POWER_STANDBY_STYLE_HINT);
     auto* shutdown = SettingsCreateSection(page, LangString_SETTINGS_POWER_OFF_TITLE);
     auto* shutdown_group = SettingsCreateListGroup(shutdown);
     for (int i = 0; i < kStandbyOffCount; ++i) {

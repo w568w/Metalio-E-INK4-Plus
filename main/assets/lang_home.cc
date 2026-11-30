@@ -1028,6 +1028,11 @@ static bool s_language_writer = false;            // 同时只运行一个语言
       "Time to stay online after network access is no longer needed")                                                                                                                                  \
     X(SETTINGS_POWER_STANDBY_TITLE, "浅睡待机", "Light sleep")                                                                                                  \
     X(SETTINGS_POWER_STANDBY_HINT, "无操作 %s 后进入浅睡待机", "Enters light sleep after %s of inactivity")                                                                      \
+    X(SETTINGS_POWER_STANDBY_STYLE_TITLE, "待机样式", "Standby style")                                                                                                           \
+    X(SETTINGS_POWER_STANDBY_STYLE_CLASSIC, "经典待机", "Classic")                                                                                                               \
+    X(SETTINGS_POWER_STANDBY_STYLE_CLOCK, "极简时钟", "Minimal clock")                                                                                                           \
+    X(SETTINGS_POWER_STANDBY_STYLE_HINT, "极简时钟每分钟浅醒局刷更新时间（设待机壁纸时以壁纸为准）",                                                                               \
+      "Minimal clock wakes every minute to refresh time (standby wallpaper takes priority)")                                                                                     \
     X(SETTINGS_POWER_OFF_TITLE, "待机自动关机", "Power off in standby")                                                                                                 \
     X(SETTINGS_POWER_30_MIN, "30 分钟", "30 min") \
     X(SETTINGS_POWER_1_HOUR, "1 小时", "1 hour") \

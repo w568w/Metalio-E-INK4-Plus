@@ -1193,6 +1193,29 @@ bool LvAdapterEpdiy::ParkEpdForStandby() {
     return true;
 }
 
+bool LvAdapterEpdiy::RefreshStandbyPeriodic(bool (*update_ui)()) {
+    DisplayLockGuard lock(this);
+    if (!lock) {
+        return false;
+    }
+    s_defer_standby_commit.store(true, std::memory_order_relaxed);
+    FreezeFlush(false);
+    const bool full_refresh = update_ui != nullptr && update_ui();
+    if (auto* disp = lv_display_get_default()) {
+        lv_refr_now(disp);
+    }
+    FreezeFlush(true);
+    s_defer_standby_commit.store(false, std::memory_order_relaxed);
+    s_force_full.store(false);
+    if (full_refresh) {
+        EpdRequestScreenChange(true);
+    }
+    const uint32_t sequence = EpdSubmit(false);
+    const bool ok = EpdWait(sequence);
+    Frontlight::GetInstance().ForceAllLow();
+    return ok;
+}
+
 void LvAdapterEpdiy::WakeEpdFromStandby() {
     WallpaperFrame_Clear();
     // 待机壁纸直接覆盖物理全屏；唤醒重绘前清除普通 UI 内缩范围之外的旧像素。

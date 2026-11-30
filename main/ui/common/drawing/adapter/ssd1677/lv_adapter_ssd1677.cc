@@ -2370,6 +2370,27 @@ bool LvAdapterSsd1677::ParkEpdForStandby() {
     return true;
 }
 
+bool LvAdapterSsd1677::RefreshStandbyPeriodic(bool (*update_ui)()) {
+    DisplayLockGuard lock(this);
+    if (!lock) {
+        return false;
+    }
+    auto* ctx = epd_flush_ctx_;
+    if (ctx == nullptr || ctx->panel == nullptr) {
+        return false;
+    }
+    ctx->freeze_updates = false;
+    const bool full_refresh = update_ui != nullptr && update_ui();
+    if (full_refresh) {
+        RequestNextFullRefresh();
+    }
+    if (auto* disp = lv_display_get_default()) {
+        lv_refr_now(disp);
+    }
+    ctx->freeze_updates = true;
+    return true;
+}
+
 void LvAdapterSsd1677::PauseStandbyBackgroundWork() {
     if (s_standby_background_paused) {
         return;

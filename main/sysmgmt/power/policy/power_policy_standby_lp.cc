@@ -1,3 +1,4 @@
+#include <ctime>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_sleep.h>
@@ -178,6 +179,19 @@ static bool IsKeyWakeCause(esp_sleep_wakeup_cause_t cause) {
     return cause == ESP_SLEEP_WAKEUP_GPIO || cause == ESP_SLEEP_WAKEUP_EXT1;
 }
 
+static uint64_t AlignSliceForPeriodicRefresh(uint64_t slice) {
+    if (!StandbyPresentation::NeedsPeriodicRefresh()) {
+        return slice;
+    }
+    const time_t now = time(nullptr);
+    struct tm tm_info{};
+    if (localtime_r(&now, &tm_info) == nullptr || tm_info.tm_year < (2020 - 1900)) {
+        return slice;
+    }
+    const uint64_t to_next_min_us = static_cast<uint64_t>(60 - tm_info.tm_sec) * 1000000ULL + 150000ULL;
+    return to_next_min_us < slice ? to_next_min_us : slice;
+}
+
 static bool RunLightSleepSlice() {
     const int64_t deadline = esp_timer_get_time() + 5000000;
     while (power_hw_standby_rails_park() != ESP_OK) {
@@ -197,6 +211,7 @@ static bool RunLightSleepSlice() {
     if (slice > kPowerPolicyLightSleepSliceUs) {
         slice = kPowerPolicyLightSleepSliceUs;
     }
+    slice = AlignSliceForPeriodicRefresh(slice);
     if (slice < 1000) {
         slice = 1000;
     }
@@ -256,6 +271,7 @@ static bool RunDelaySlice() {
     if (slice > kPowerPolicyLightSleepSliceUs) {
         slice = kPowerPolicyLightSleepSliceUs;
     }
+    slice = AlignSliceForPeriodicRefresh(slice);
     if (slice < 1000) {
         slice = 1000;
     }
@@ -302,6 +318,15 @@ static bool RunStandbyLpMainLoop() {
         const bool key_done = kPowerPolicyStandbyLpUseLightSleep ? RunLightSleepSlice() : RunDelaySlice();
         if (key_done) {
             return true;
+        }
+        if (StandbyPresentation::HasPendingPeriodicRefresh()) {
+            if (PollStandbyPhysicalKeys()) {
+                return true;
+            }
+            if (power_hw_standby_rails_restore() == ESP_OK) {
+                ESP_LOGI(TAG, "LP periodic clock refresh");
+                StandbyPresentation::RefreshPeriodic();
+            }
         }
     }
 }
