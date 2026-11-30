@@ -331,6 +331,10 @@ file(GLOB LINUX_SCREEN_SRCS ${APP_SOURCE_GLOB_FLAGS}
     "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/linux/*.cc"
 )
 
+file(GLOB WEB_NOVEL_SCREEN_SRCS ${APP_SOURCE_GLOB_FLAGS}
+    "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/web_novel/*.cc"
+)
+
 file(GLOB READER_SRCS ${APP_SOURCE_GLOB_FLAGS}
     "${CMAKE_CURRENT_SOURCE_DIR}/business/reader/*.cc"
 )
@@ -471,6 +475,7 @@ idf_component_register(
         ${WALLPAPER_SCREEN_SRCS}
         ${STANDBY_SCREEN_SRCS}
         ${LINUX_SCREEN_SRCS}
+        ${WEB_NOVEL_SCREEN_SRCS}
         ${READER_SRCS}
         ${OTA_UI_SRCS}
         ${HOME_SCREEN_SRCS}
@@ -531,7 +536,7 @@ idf_component_register(
         driver esp_driver_gpio esp_driver_i2s esp_driver_uart esp_driver_rmt esp_driver_ledc esp_driver_sdmmc esp_adc esp_lcd esp_hw_support esp_mm esp_event freertos log sdmmc
     PRIV_REQUIRES
         esp_driver_usb_serial_jtag
-        bt elf_loader espressif__zlib espressif__freetype espressif__esp_new_jpeg
+        bt elf_loader proxy_transport espressif__zlib espressif__freetype espressif__esp_new_jpeg
         esp-wifi-connect esp-ml307 espressif__cjson 78__esp-opus-encoder 78__esp-opus
 )
 

@@ -10,6 +10,8 @@ enum class UiAppId : uint8_t {
     Cloud, // 传输
     Settings, // 设置
     WorkBuddy, // WorkBuddy
+    Novelia, // Novelia
+    Novalpie, // Novalpie
     Linux, // Linux
     Store, // 应用商店
 };
