@@ -24,6 +24,7 @@ static int novalpie_session_requests = 0;
 static int novalpie_progress_status = 200;
 static std::string novalpie_progress_chapter = "93";
 static bool fail_novalpie_progress = false;
+static int novalpie_chapters_503 = 0;
 static int novalpie_connection_status = 200;
 static std::string image_body = "image-bytes";
 static int scratch_commits = 0;
@@ -79,8 +80,13 @@ Response Request(proxy_transport::Dialer&, const std::string& method, const std:
         ]}})", 0};
     if (url == "https://novalpie.cc/api/novels/90/detail")
         return {200, {}, R"({"title":"Book","authorName":"Author"})", 0};
-    if (url == "https://novalpie.cc/api/novels/90/chapters")
+    if (url == "https://novalpie.cc/api/novels/90/chapters") {
+        if (novalpie_chapters_503 > 0) {
+            --novalpie_chapters_503;
+            return {503, {}, {}, 0};
+        }
         return {200, {}, R"({"success":true,"data":[{"id":91,"title":"Chapter"},{"id":93,"title":"Next"}]})", 0};
+    }
     if (url == "https://novalpie.cc/api/reader/progress?novel_id=90")
         return {novalpie_progress_status, {}, R"({"data":{"last_chapter_id":)" + novalpie_progress_chapter +
                R"(,"reading_percentage":20}})", 0};
@@ -302,7 +308,9 @@ int main(int argc, char** argv) {
     assert(second.pages == 2 && !second.next && second.items.at(0).id == "92");
     assert(ungrouped.items.at(0).id == "99");
     const auto& web_book = first.items.at(0);
+    novalpie_chapters_503 = 2; // 模拟 Cloudflare / 源站瞬态 503，重试后应成功。
     const auto web_dir = novalpie.LoadDirectory(web_book);
+    assert(novalpie_chapters_503 == 0);
     assert(web_dir.error.empty() && web_dir.items.size() == 2 && web_dir.remote == "93" && web_dir.remote_fresh);
     auto rec = novalpie.ReconcileProgress(web_book, web_dir);
     assert(rec.decision == web_novel::ProgressDecision::UseRemote && rec.chapter == "93");
