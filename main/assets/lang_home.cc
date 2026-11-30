@@ -167,6 +167,14 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WEB_NOVEL_NETWORK_NOT_READY, "Wi-Fi 尚未连接，请检查网络", "Wi-Fi is not connected. Check the network.")                                                                             \
     X(WEB_NOVEL_LOGIN_EXPIRED, "登录已失效，请扫码登录", "Session expired. Scan the code to log in.")                                                                                      \
     X(WEB_NOVEL_OFFLINE_CACHE, "（显示离线缓存）", " (showing offline cache)")                                                                                                             \
+    X(WEB_NOVEL_CONFLICT_TITLE, "阅读进度冲突", "Reading progress conflict")                                                                                                               \
+    X(WEB_NOVEL_CONFLICT_LOCAL_FMT, "使用本机：%s", "Keep local: %s")                                                                                                                      \
+    X(WEB_NOVEL_CONFLICT_REMOTE_FMT, "使用云端：%s", "Use cloud: %s")                                                                                                                      \
+    X(WEB_NOVEL_CONFLICT_CANCEL, "暂不处理", "Decide later")                                                                                                                               \
+    X(WEB_NOVEL_SYNC_SYNCED, "已为最新", "Synced")                                                                                                                                         \
+    X(WEB_NOVEL_SYNC_SYNCING, "正在同步", "Syncing")                                                                                                                                       \
+    X(WEB_NOVEL_SYNC_PENDING, "待同步", "Pending")                                                                                                                                         \
+    X(WEB_NOVEL_SYNC_CONFLICT, "有冲突", "Conflict")                                                                                                                                       \
     X(SETTINGS_STORAGE_USB_CAMERA_RESTART, "USB摄像头占用中，请重启后再使用U盘。",                                                                                                         \
       "USB camera is in use. Restart before using USB disk.")                                                                                                                              \
     X(TOUCH_MISSING_HINT, "未检测到触摸屏，请关机后检查连接。",                                                                                                                            \
