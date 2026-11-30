@@ -59,6 +59,7 @@ static constexpr UiAppId kBuiltinApps[] = {
     #if !CONFIG_PRODUCT_GLOBAL
     UiAppId::WorkBuddy,
     #endif
+    UiAppId::Linux,
 };
 
 static constexpr UiAppId kBuiltinSlashApps[] = {
@@ -66,6 +67,7 @@ static constexpr UiAppId kBuiltinSlashApps[] = {
     #if !CONFIG_PRODUCT_GLOBAL
     UiAppId::WorkBuddy,
     #endif
+    UiAppId::Linux,
 };
 
 static AppEntry BuiltinApp(UiAppId id) {
