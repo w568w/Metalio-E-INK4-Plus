@@ -85,8 +85,8 @@ if(APP_UI_PREVIEW)
         add_executable(${target_name}
             ${ARGN}
             "${ESP_MAIN}/ui/apps/settings/settings_common.cc"
+            "${ESP_MAIN}/ui/common/widgets/screen_options.cc"
             "${ESP_MAIN}/ui/common/drawing/font/font_awesome_30_1.c"
-            "${ESP_MAIN}/ui/common/drawing/font/ui_fonts.cc"
             "${ESP_MAIN}/ui/common/widgets/screen_text.cc"
             "${ESP_MAIN}/business/reader/text_encoding.cc"
             src/font/fontpack_lvgl_emulator.cc

@@ -111,4 +111,3 @@ const char* LangString_NOVALPIE_READER_SESSION_DENIED = "Reader session denied";
 const char* LangString_NOVALPIE_SESSION_IMPORT_HINT = "Open DevTools and copy auth_token.";
 
 const char* LangString_COMMON_MEMORY_RETRY = "Not enough memory";
-} // namespace Lang::Strings

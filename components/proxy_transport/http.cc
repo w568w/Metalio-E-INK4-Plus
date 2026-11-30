@@ -136,7 +136,7 @@ Response Request(proxy_transport::Dialer& dialer, const std::string& method, con
     esp_http_client_set_header(client.get(), "Connection", "close");
     for (const auto& header : headers)
         esp_http_client_set_header(client.get(), header.first.c_str(), header.second.c_str());
-    if (method == "POST")
+    if (method == "POST" || method == "PUT")
         esp_http_client_set_post_field(client.get(), body.data(), body.size());
     const auto result = esp_http_client_perform(client.get());
     response.status = esp_http_client_get_status_code(client.get());

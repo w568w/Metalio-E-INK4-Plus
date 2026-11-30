@@ -109,4 +109,3 @@ extern const char* LangString_NOVALPIE_CAPTCHA_REQUIRED;
 extern const char* LangString_NOVALPIE_ROUTE_BLOCKED;
 extern const char* LangString_NOVALPIE_READER_SESSION_DENIED;
 extern const char* LangString_NOVALPIE_SESSION_IMPORT_HINT;
-} // namespace Lang::Strings
