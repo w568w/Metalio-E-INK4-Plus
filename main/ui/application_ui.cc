@@ -18,6 +18,7 @@
 #include "boards/common/board/board.h"
 #include "ui/common/runtime/screen_common_nav.h"
 #include "ui/common/runtime/page_lifecycle.h"
+#include "ui/apps/book/book_external.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen.h"
 #include "ui/apps/settings/network/network_screen.h"
@@ -140,7 +141,8 @@ static bool IsPageWaveVisible() {
 void UiInitializeApplications() {
     DisplayUiConfigure({CreateStartupPage, BookScreen::PreparePowerOff, IsPageWaveVisible});
     ScreenConfigureNavigation({HomeScreen::Create, ReleaseReaderForSystemHome,
-                               StandbyPresentation::IsActive, OpenNetworkSettings, PollApplicationNavigation});
+                               StandbyPresentation::IsActive, OpenNetworkSettings, PollApplicationNavigation,
+                               ClearReaderHost, BookExternalClearPending});
 }
 
 

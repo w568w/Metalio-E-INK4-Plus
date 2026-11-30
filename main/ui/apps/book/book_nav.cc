@@ -12,6 +12,7 @@
 #include <lvgl.h>
 #include "business/conversation/conversation_presentation.h"
 #include "sysmgmt/tasks/task_executor.h"
+#include "ui/apps/book/book_external.h"
 #include "ui/apps/book/book_nav.h"
 #include "infra/diagnostics/firmware_memory.h"
 #include "assets/lang_config.h"
@@ -231,43 +232,60 @@ lv_obj_t* ResumeDetailScreen() {
     return CreateReaderScreen(st.shelf.books[static_cast<size_t>(st.shelf.selected)]);
 }
 
-static lv_obj_t* ResumeReadingSettings() {
-    auto& st = Book_State();
+lv_obj_t* BookWaitForCleanup(const char* key, VkKeyScreenDesc keys) {
     if (!ReaderWorkersBusy()) {
         FinishDeferredCleanup();
     }
-    if (ReaderWorkersBusy() || st.reader.deferred_cleanup) {
-        // 快速退出壁纸时，等待旧会话的工作任务收尾，再恢复正文与设置。
-        auto* screen = lv_obj_create(nullptr);
-        Book_DisableScroll(screen);
-        Book_ShowMessage(screen, LangString_BOOK_LOADING, Book_ListFont());
-        auto* timer = lv_timer_create(
-            [](lv_timer_t* timer) {
-                auto* origin = static_cast<lv_obj_t*>(lv_timer_get_user_data(timer));
-                if (lv_screen_active() != origin || ReaderWorkersBusy() || !EpdTryBeginUiRender()) {
-                    return;
+    if (!ReaderWorkersBusy() && !Book_State().reader.deferred_cleanup) {
+        return nullptr;
+    }
+    auto* screen = lv_obj_create(nullptr);
+    Book_DisableScroll(screen);
+    Book_ShowMessage(screen, LangString_BOOK_LOADING, Book_ListFont());
+    struct Wait {
+        lv_obj_t* screen;
+        ScreenFactory resume;
+    };
+    auto* wait = new Wait{screen, keys.factory};
+    auto* timer = lv_timer_create(
+        [](lv_timer_t* timer) {
+            auto& wait = *static_cast<Wait*>(lv_timer_get_user_data(timer));
+            auto* screen = wait.screen;
+            if (lv_screen_active() != screen || ReaderWorkersBusy() || !EpdTryBeginUiRender()) {
+                return;
+            }
+            struct UiGuard {
+                ~UiGuard() {
+                    EpdEndUiRender();
                 }
-                struct UiGuard {
-                    ~UiGuard() {
-                        EpdEndUiRender();
-                    }
-                } guard;
-                FinishDeferredCleanup();
-                if (Book_State().reader.deferred_cleanup) {
-                    return;
-                }
-                ScreenLoadReplace(ResumeReadingSettings());
-            },
-            50, screen);
-        if (!timer) {
-            lv_obj_delete(screen);
-            return BookScreen::Create();
-        }
-        lv_obj_add_event_cb(
-            screen, [](lv_event_t* e) { lv_timer_delete(static_cast<lv_timer_t*>(lv_event_get_user_data(e))); },
-            LV_EVENT_DELETE, timer);
-        VkKey_AttachScreen(screen, kScreenRead, BookAiLongPressDesc(ResumeReadingSettings));
-        return screen;
+            } guard;
+            FinishDeferredCleanup();
+            if (!Book_State().reader.deferred_cleanup) {
+                ScreenLoadReplace(wait.resume());
+            }
+        },
+        50, wait);
+    if (!timer) {
+        delete wait;
+        lv_obj_delete(screen);
+        return BookScreen::Create();
+    }
+    lv_obj_add_event_cb(
+        screen,
+        [](lv_event_t* event) {
+            auto* timer = static_cast<lv_timer_t*>(lv_event_get_user_data(event));
+            delete static_cast<Wait*>(lv_timer_get_user_data(timer));
+            lv_timer_delete(timer);
+        },
+        LV_EVENT_DELETE, timer);
+    VkKey_AttachScreen(screen, key, keys);
+    return screen;
+}
+
+static lv_obj_t* ResumeReadingSettings() {
+    auto& st = Book_State();
+    if (auto* waiting = BookWaitForCleanup(kScreenRead, BookAiLongPressDesc(ResumeReadingSettings))) {
+        return waiting;
     }
     auto* screen = ResumeReaderScreen();
     if (screen == st.reader.read_scr) {
@@ -353,6 +371,10 @@ bool QueueReaderPageTurn(int dir) {
     auto& st = Book_State();
     if (dir == 0 || !st.reader.session || !st.reader.session->IsOpen()) {
         return false;
+    }
+    if (!ReaderPageWorkPending() &&
+        (dir > 0 ? !st.reader.session->HasNextPage() : !st.reader.session->HasPrevPage())) {
+        return st.reader.launch.adjacent && st.reader.launch.adjacent(dir > 0 ? 1 : -1);
     }
     return RequestReaderNavigation(BookSession::NavigationKind::kDelta, dir);
 }
@@ -516,6 +538,10 @@ void ReleaseReaderSessionForLeave() {
 }
 
 // 导航确定执行后清理当前正文；等待或取消导航时保留活动页面的会话和字库。
+void ClearReaderHost() {
+    Book_State().reader.ClearHost();
+}
+
 void ReleaseReaderForSystemHome() {
     auto* read_scr = Book_State().reader.read_scr;
     if (read_scr != nullptr && read_scr == lv_screen_active()) {
@@ -525,6 +551,9 @@ void ReleaseReaderForSystemHome() {
 
 lv_obj_t* ResumeReaderScreen() {
     auto& st = Book_State();
+    if (st.reader.HasHost()) {
+        return BookExternalResume();
+    }
     // 解析或当前章节重排尚未结束时返回书库，资源由任务完成后的回收路径释放。
     if (ReaderWorkersBusy()) {
         WarnReaderWorkersBusy("ResumeReaderScreen");

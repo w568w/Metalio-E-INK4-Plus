@@ -3,12 +3,14 @@
 #include <cerrno>
 #include <new>
 #include <string>
+#include <utility>
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <lvgl.h>
 #include <unistd.h>
 #include "sysmgmt/tasks/task_executor.h"
+#include "ui/apps/book/book_external.h"
 #include "ui/apps/book/book_screen.h"
 #include "assets/lang_config.h"
 #include "boards/common/storage/SdCardManager.hpp"
@@ -92,7 +94,7 @@ static void LoadRecentProgress(void* arg) {
     ScreenCompleteWork(owner.release());
 }
 
-static std::string s_boot_resume_path;
+static std::string s_boot_resume_path, s_boot_resume_context;
 
 static lv_obj_t* CreateBookHome(bool continue_latest, const std::string& resume_path = {}) {
     ++s_recent_generation;
@@ -251,10 +253,13 @@ bool BookScreen::LoadBootResume() {
     if (s_boot_resume_path.empty()) {
         return false;
     }
+    s_boot_resume_context = settings.GetString("host");
     settings.EraseKey("book");
+    settings.EraseKey("host");
     if (!settings.Commit() || !settings.GetString("book").empty()) {
         ESP_LOGE("BookBoot", "boot resume consumption failed; opening home");
         s_boot_resume_path.clear();
+        s_boot_resume_context.clear();
         return false;
     }
     return true;
@@ -267,6 +272,7 @@ lv_obj_t* BookScreen::CreateBootResume() {
         ESP_LOGD("BookBoot", "resume skipped reason=no_record");
         return HomeScreen::Create();
     }
+    auto context = std::exchange(s_boot_resume_context, {});
     SdAccessTransaction transaction;
     const char* reason = nullptr;
     int file_error = 0;
@@ -281,6 +287,9 @@ lv_obj_t* BookScreen::CreateBootResume() {
     if (reason) {
         ESP_LOGW("BookBoot", "resume unavailable reason=%s errno=%d; opening home", reason, file_error);
         return HomeScreen::Create();
+    }
+    if (auto* plugin = BookExternalTryBootResume(path, context)) {
+        return plugin;
     }
     ESP_LOGI("BookBoot", "restoring reader");
     return CreateBookHome(true, path);
@@ -302,7 +311,7 @@ bool BookScreen::PreparePowerOff() {
     if (saved.load(std::memory_order_acquire) == 1) {
         return false;
     }
-    std::string path;
+    std::string path, context;
     SdAccessPermit permit;
     if (st.reader.read_scr && st.reader.read_scr == lv_screen_active() && !st.reader.deferred_cleanup &&
         st.reader.session && st.reader.session->IsOpen()) {
@@ -311,14 +320,20 @@ bool BookScreen::PreparePowerOff() {
             ESP_LOGE("BookBoot", "shutdown progress enqueue failed; retaining last saved position");
         }
         path = st.reader.session->Info().path;
+        if (st.reader.IsHostSession()) {
+            context = st.reader.launch.boot_context;
+        }
     }
     // Storage 串行队列先完成此前提交的 .pos 写入，再持久化具体书籍的恢复记录。
     saved.store(1, std::memory_order_release);
     if (!TaskExecutor::Schedule(
-            [path = std::move(path)] {
+            [path = std::move(path), context = std::move(context)] {
                 Settings settings("reader_boot", true);
-                const bool written = path.empty() ? settings.EraseKey("book") : settings.SetString("book", path);
-                const bool ok = written && settings.Commit() && settings.GetString("book") == path;
+                const bool written_book = path.empty() ? settings.EraseKey("book") : settings.SetString("book", path);
+                const bool written_host =
+                    context.empty() ? settings.EraseKey("host") : settings.SetString("host", context);
+                const bool ok = written_book && written_host && settings.Commit() &&
+                                settings.GetString("book") == path && settings.GetString("host") == context;
                 if (!ok) {
                     ESP_LOGE("BookBoot", "shutdown resume record failed");
                 } else {

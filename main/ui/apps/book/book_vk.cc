@@ -329,6 +329,9 @@ static bool s_ttf_return_after_standby = false;                   // 导入页�
 static std::optional<SdAccessTransaction> s_reader_standby_hold;  // 资源收尾完成前阻止 SD 卸卡
 
 void BookScreen::OnEnterStandby() {
+    if (Book_State().reader.HasHost() && Book_State().reader.launch.suspending) {
+        Book_State().reader.launch.suspending();
+    }
     StopReaderAutoOrient();
     s_ttf_return_after_standby |= Book_State().ttf.ttf_mode != BookUiState::TtfMode::kNone;
     TtfPanelClose();

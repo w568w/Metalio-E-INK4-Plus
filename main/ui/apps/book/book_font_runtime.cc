@@ -111,6 +111,12 @@ const lv_font_t* Book_ItemFont() {
     return UiFont();
 }
 
+// 卷标题等分组行字体
+const lv_font_t* Book_HeadingFont() {
+    const lv_font_t* f = UiFont(UiFontRole::Title);
+    return f != nullptr ? f : Book_ItemFont();
+}
+
 // 正文字体由 NVS 选择，支持 TTF/OTF 和 .ef。
 const lv_font_t* BookFont() {
     if (s_ttf_font) {

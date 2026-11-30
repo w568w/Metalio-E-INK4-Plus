@@ -147,7 +147,7 @@ void AttachReaderUnderline(lv_obj_t* label, int mode) {
     lv_obj_add_event_cb(label, OnReaderUnderlineDraw, LV_EVENT_DRAW_MAIN_END, nullptr);
 }
 
-lv_obj_t* CreateReaderScreen(const BookInfo& info) {
+lv_obj_t* CreateReaderScreen(BookInfo info) {
     auto& st = Book_State();
     // 硬护栏：layout/open worker 仍用旧 session 时禁止 make_unique 拆掉（UAF）
     if (ReaderWorkersBusy()) {
@@ -172,6 +172,9 @@ lv_obj_t* CreateReaderScreen(const BookInfo& info) {
         return BookScreen::Create();
     }
     st.reader.session = std::make_unique<BookSession>();
+    if (st.reader.launch.book.path != info.path) {
+        st.reader.ClearHost();
+    }
     BindSessionLayoutPrefs(*st.reader.session);
     st.reader.opening_format = info.format;
 
@@ -295,7 +298,7 @@ lv_obj_t* CreateReaderScreen(const BookInfo& info) {
     ScreenSetIsHome(false);
     // factory=ResumeReader：进百问压栈后返回依 .pos 续读；短按 HOME 回详情
     VkKey_AttachScreen(scr, kScreenRead, BookAiLongPressDesc(ResumeReaderScreen));
-    StartOpenWorker(st.shelf.selected);
+    StartOpenWorker(info, st.reader.launch.start);
     return scr;
 }
 

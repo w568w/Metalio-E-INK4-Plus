@@ -52,6 +52,7 @@ struct OpenProgressMsg {
 };
 
 struct OpenWorkerArg : ScreenUiCompletion {
+    StartAt start = StartAt::Saved;
     uint32_t token = 0;
     bool ok = false;
     BookInfo info; // 接纳时拷贝，后台结束后释放字符串再交付结果
@@ -144,6 +145,12 @@ static void AsyncOpenDone(void* user_data) {
         ShowReadSettingsSheet(false);
     }
     BeginReadingTimeTracking();
+    if (st.reader.IsHostSession()) {
+        st.reader.launch.start = StartAt::Saved;
+        if (st.reader.launch.opened) {
+            st.reader.launch.opened();
+        }
+    }
 }
 
 static void ApplyOpenCompletion(ScreenUiCompletion* completion) {
@@ -180,6 +187,10 @@ void OpenBookWorker(void* arg) {
                 SdAccessPermit permit;
                 st.reader.session->SetOpenProgress(OnOpenProgress, reinterpret_cast<void*>(static_cast<uintptr_t>(ctx->token)));
                 ok = st.reader.session->Open(ctx->info);
+                constexpr int kEndProgressPermille = 1000;
+                if (ok && ctx->start != StartAt::Saved) {
+                    ok = st.reader.session->GoToReadingProgress(ctx->start == StartAt::First ? 0 : kEndProgressPermille);
+                }
                 st.reader.session->SetOpenProgress(nullptr, nullptr);
                 // 打开路径统一补旁路封面，供书架/详情/目录取用（失败不阻断阅读）
                 if (ok && ctx->token == st.reader.open_token.load() &&
@@ -221,6 +232,16 @@ void BackToLibraryAsync(void* /*user_data*/) {
 }
 
 void BackToDetailAsync(void* /*user_data*/) {
+    auto& reader = Book_State().reader;
+    if (reader.HasHost()) {
+        auto returning = std::move(reader.launch.returning);
+        reader.ClearHost();
+        if (returning) {
+            returning();
+        }
+        ScreenNavigateBack();
+        return;
+    }
     ReleaseReaderSessionForLeave();
     BackToLibraryAsync(nullptr);
 }
@@ -378,19 +399,29 @@ void ShowOpenProgress(int percent) {
     lv_label_set_text(st.reader.open_pct_lbl, buf);
 }
 
-void StartOpenWorker(int book_index) try {
+void StartOpenWorker(int book_index) {
+    auto& st = Book_State();
+    if (book_index < 0 || book_index >= static_cast<int>(st.shelf.books.size())) {
+        ESP_LOGE(TAG, "StartOpenWorker bad index=%d books=%u", book_index,
+                 static_cast<unsigned>(st.shelf.books.size()));
+        Book_ShowMessage(st.reader.content, LangString_BOOK_OPEN_FAILED);
+        return;
+    }
+    StartOpenWorker(st.shelf.books[static_cast<size_t>(book_index)]);
+}
+
+void StartOpenWorker(BookInfo info, StartAt start) try {
     auto& st = Book_State();
     if (st.reader.standby_paused) {
         return;
     }
     if (st.reader.opening.load()) {
-        ESP_LOGW(TAG, "StartOpenWorker ignored: already opening token=%u req_idx=%d ",
-                 static_cast<unsigned>(st.reader.open_token.load()), book_index);
+        ESP_LOGW(TAG, "StartOpenWorker ignored: already opening token=%u path=%s",
+                 static_cast<unsigned>(st.reader.open_token.load()), info.path.c_str());
         return;
     }
-    if (book_index < 0 || book_index >= static_cast<int>(st.shelf.books.size()) || !st.reader.session) {
-        ESP_LOGE(TAG, "StartOpenWorker bad state idx=%d books=%u session=%d", book_index,
-                 static_cast<unsigned>(st.shelf.books.size()), st.reader.session ? 1 : 0);
+    if (!st.reader.session) {
+        ESP_LOGE(TAG, "StartOpenWorker missing session path=%s", info.path.c_str());
         Book_ShowMessage(st.reader.content, LangString_BOOK_OPEN_FAILED);
         return;
     }
@@ -398,13 +429,14 @@ void StartOpenWorker(int book_index) try {
     const uint32_t token = st.reader.open_token.fetch_add(1) + 1;
     st.reader.opening.store(true);
     st.reader.deferred_cleanup = false;
-    st.reader.opening_format = st.shelf.books[static_cast<size_t>(book_index)].format;
+    st.reader.opening_format = info.format;
     ShowOpenProgress(0);
 
     auto ctx = std::make_unique<OpenWorkerArg>();
     ctx->apply = ApplyOpenCompletion;
     ctx->token = token;
-    ctx->info = st.shelf.books[static_cast<size_t>(book_index)];
+    ctx->info = std::move(info);
+    ctx->start = start;
     ESP_LOGI(TAG, "StartOpenWorker token=%u fmt=%d ", static_cast<unsigned>(token), static_cast<int>(ctx->info.format));
     BaseType_t created =
         FirmwareCreateTask(OpenBookWorker, "book_open", kOpenWorkerStack, ctx.get(), tskIDLE_PRIORITY + 2,
