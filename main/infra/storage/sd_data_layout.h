@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+<<<<<<< HEAD
 enum class SdBookRecordStatus : uint8_t { Missing, Invalid, Ok };
 inline constexpr char kSdBookProgressFile[] = "/reading.pos";
 
@@ -28,6 +29,9 @@ bool SdDataPreserveBookSidecars(const char* book);
 bool SdDataPreserveOrphanBookSidecar(const char* path, bool& preserved);
 
 /** @brief 生成书籍辅助数据路径；已有数据沿用原位置，无数据时使用新目录。 */
+=======
+/** @brief 生成 SD 书籍辅助数据路径；本地书库沿用现有映射，应用数据目录内的外部来源使用独立命名空间。 */
+>>>>>>> 839bc0a (storage: 添加 sd_file 模块并支持外部书籍存档路径)
 std::string SdDataBookPath(const char* book, const char* suffix);
 
 /** @brief 生成壁纸名称元数据路径；已有数据沿用原位置，无数据时使用新目录。 */
