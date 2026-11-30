@@ -14,7 +14,7 @@ parser.add_argument('--linux-image', type=Path)
 args = parser.parse_args()
 tests = Path(__file__).resolve().parent
 repo = tests.parent
-app = repo / 'main/display/screen/web_novel_screen'
+app = repo / 'main/ui/apps/web_novel'
 proxy = repo / 'components/proxy_transport'
 
 def run(*cmd):

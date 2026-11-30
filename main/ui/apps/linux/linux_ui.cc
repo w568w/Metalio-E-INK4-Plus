@@ -20,7 +20,7 @@ const lv_font_t* TitleFont()
 }
 const lv_font_t* BodyFont()
 {
-    auto* font = UiFont(UiFontRole::Compact);
+    auto* font = UiFont(UiFontRole::Caption);
     return font ? font : UiFont();
 }
 void Strip(lv_obj_t* object)
@@ -217,7 +217,7 @@ std::unique_ptr<ListView> List(lv_obj_t* parent, const Actions& actions, const c
     view->number = Text(view->root, "");
     lv_obj_set_size(view->number, LV_PCT(100), UiSy(36));
     lv_obj_set_style_text_align(view->number, LV_TEXT_ALIGN_CENTER, 0);
-    auto* sample = SettingsCreateSelectableOption(view->list, "", OnRow, 0);
+    auto* sample = ScreenCreateSelectableOption(view->list, "", OnRow, 0);
     // 临时填满剩余空间来量容量，随后恢复内容高度，让页号紧跟实际列表。
     // 量的是按钮固定高度，与标签字体和字号缩放无关，所以样例行沿用默认行为。
     lv_obj_update_layout(view->root);
@@ -241,7 +241,7 @@ void ListView::Items(const std::vector<std::string>& names, int page, int pages,
     const auto* font = BodyFont();
     const char* ellipsis = ScreenFontHasText(font, "…") ? "…" : "...";
     for (size_t i = 0; i < names.size(); ++i) {
-        auto* button = SettingsCreateSelectableOption(list, "", OnRow, i);
+        auto* button = ScreenCreateSelectableOption(list, "", OnRow, i);
         lv_obj_remove_event_cb(button, ScreenFitButtonLabelOnSize);
         lv_obj_set_user_data(button, this);
         auto* label = lv_obj_get_child(button, 0);
@@ -251,7 +251,7 @@ void ListView::Items(const std::vector<std::string>& names, int page, int pages,
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
         lv_obj_set_style_text_font(label, font, 0);
         ScreenSetFilenameMiddle(label, names[i].c_str(), ellipsis);
-        SettingsStyleSelectable(button, label, names[i] == selected);
+        ScreenStyleSelectable(button, label, names[i] == selected);
         // 让文字继承按钮状态色；固定的局部颜色会遮住按下态白字。
         lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, LV_PART_MAIN);
         lv_obj_set_style_text_color(button, names[i] == selected ? lv_color_white() : lv_color_black(), 0);

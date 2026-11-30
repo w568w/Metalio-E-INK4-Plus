@@ -7,6 +7,7 @@
 #include "sysmgmt/power/policy/power_policy.h"
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
 #include "boards/common/storage/sd_access.h"
+#include "infra/tasks/task_create.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -68,7 +69,7 @@ bool Worker::Start(std::function<void(unsigned, std::string)> on_sd_error, std::
         out_error = LangString_WEB_NOVEL_QUEUE_CREATE_FAILED;
         return false;
     }
-    auto created = xTaskCreate(
+    auto created = FirmwareCreateTask(
         [](void*) {
             Work* work;
             while (xQueueReceive(worker.jobs, &work, portMAX_DELAY) == pdTRUE) {
@@ -97,7 +98,7 @@ bool Worker::Start(std::function<void(unsigned, std::string)> on_sd_error, std::
             }
             vTaskDelete(nullptr);
         },
-        "web_novel", 16384, nullptr, 2, nullptr);
+        "web_novel", 16384, nullptr, 2, nullptr, tskNO_AFFINITY, 0);
     if (created != pdPASS) {
         vQueueDelete(worker.jobs);
         worker.jobs = nullptr;

@@ -1,6 +1,7 @@
 #pragma once
 #include "config.h"
 #include "fontpack_lvgl.h"
+#include "ui/common/drawing/font/ui_fonts.h"
 #include <lvgl.h>
 #include <cassert>
 #include <cstdio>
@@ -9,6 +10,31 @@
 
 extern "C" void fontpack_emulator_set_path(const char*);
 extern "C" void HapticAttachClick(lv_obj_t*) {}
+const char* LangCode = "zh-CN";
+extern "C" bool UiThemeIsDark(void) { return false; }
+void ScreenScrollbarAttach(lv_obj_t*) {}
+void ScreenScrollbarShow(lv_obj_t*) {}
+bool ScreenScrollbarVisible(lv_obj_t*) { return true; }
+const lv_font_t* UiFont(UiFontRole role) {
+    switch (role) {
+        case UiFontRole::Title:
+        case UiFontRole::TitleEmphasis:
+        case UiFontRole::LargeEmphasis:
+            if (auto* f = fontpack_lv_font_get(30, 4)) return f;
+            break;
+        case UiFontRole::Caption:
+        case UiFontRole::CaptionEmphasis:
+            if (auto* f = fontpack_lv_font_get(25, 2)) return f;
+            break;
+        default:
+            break;
+    }
+    return fontpack_lv_font_ui();
+}
+const lv_font_t* UiFontCompact(const lv_font_t*) {
+    auto* f = fontpack_lv_font_get(25, 2);
+    return f ? f : fontpack_lv_font_ui();
+}
 
 namespace ui_preview {
 

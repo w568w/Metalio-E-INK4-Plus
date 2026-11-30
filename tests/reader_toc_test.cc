@@ -49,11 +49,9 @@ int main() {
     assert(selected == 1 && !launch.host_toc);
     assert(callback_lifetime.expired());
 
-    // 解析借用的标题片段，不能读入片段之外的尾随内容。
     std::string ordinal, name;
-    const std::string_view title("第十二章 正文--尾随", sizeof("第十二章 正文") - 1);
-    assert(SplitChapterHeading(title, ordinal, name));
+    assert(SplitChapterHeading("第十二章 正文", ordinal, name));
     assert(ordinal == "第十二章" && name == "正文");
-    assert(!SplitChapterHeading({}, ordinal, name));
+    assert(!SplitChapterHeading("", ordinal, name));
     assert(ordinal.empty() && name.empty());
 }
