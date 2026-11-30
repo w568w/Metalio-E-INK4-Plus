@@ -64,7 +64,7 @@ int main(int argc, char** argv) {
 
     web_novel::ui::Actions actions;
     actions.back = actions.settings = actions.login = actions.logout = actions.refresh =
-        actions.continue_reading = actions.measure_cache = actions.clear_cache = [] {};
+        actions.continue_reading = actions.sync = actions.measure_cache = actions.clear_cache = [] {};
     actions.set_prefetch = [](bool) {};
     actions.set_translation = [](std::string) {};
     actions.switch_tab = [](web_novel::ui::View) {};

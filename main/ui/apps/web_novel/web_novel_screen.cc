@@ -32,6 +32,7 @@
 namespace {
 using namespace web_novel;
 using View = web_novel::ui::View;
+using SyncStatus = web_novel::ui::SyncStatus;
 using CatalogKey = std::tuple<std::string, std::string, int>;
 
 struct ViewState {
@@ -44,7 +45,8 @@ struct ViewState {
     Item folder, novel;
     std::string message, title, username, mode, portal_url;
     // prefetch 和空 proxy_summary 是首次配置结果返回前的 UI 占位，由 LoadFolders 一起更新。
-    std::string last_chapter, proxy_summary, cache_summary;
+    std::string last_chapter, conflict_remote, proxy_summary, cache_summary;
+    SyncStatus sync_status = SyncStatus::Synced;
     bool busy = false, prefetch = true, was_standby = false, folders_loaded = false;
     int page = 0, remote_page = 0, novel_pages = 0, folder_page = 0, recent_page = 0;
     bool novels_have_next = false;
@@ -124,6 +126,8 @@ void StopLogin() {
 void CancelPendingWork() {
     state.worker.BumpEpoch();
     state.ui.busy = false;
+    if (state.ui.sync_status == SyncStatus::Syncing)
+        state.ui.sync_status = SyncStatus::Pending;
     if (state.portal_live.load()) {
         StopLogin();
         state.ui.portal_url.clear();
@@ -138,6 +142,8 @@ void Back() {
     if (state.ui.busy) {
         state.worker.BumpEpoch();
         state.ui.busy = false;
+        if (state.ui.sync_status == SyncStatus::Syncing)
+            state.ui.sync_status = SyncStatus::Pending;
     }
     StopLogin();
     state.ui.portal_url.clear();
@@ -278,8 +284,50 @@ void LoadNovels(bool refresh = false) {
         });
     });
 }
+void ShowProgressConflict(const Item& book, const Item& local_item, const Item& remote_item) {
+    if (!state.root || !lv_obj_is_valid(state.root))
+        return;
+    const auto choose = [book](bool use_remote, Item chosen) {
+        state.ui.sync_status = SyncStatus::Syncing;
+        Repaint();
+        const unsigned generation = state.worker.Epoch();
+        Submit([generation, book, use_remote, chosen = std::move(chosen)](Service& service) {
+            const bool ok = use_remote ? service.AcceptRemoteProgress(book, chosen)
+                                       : service.Shown(book, chosen, true);
+            const bool dirty = service.LoadProgress(book).dirty;
+            auto error = service.error;
+            Worker::PostToUi([generation, ok, dirty, use_remote, id = chosen.id, error = std::move(error)] {
+                if (generation != state.worker.Epoch())
+                    return;
+                if (!ok) {
+                    state.ui.sync_status = SyncStatus::Conflict;
+                    if (!error.empty())
+                        ScreenShowToast(error.c_str());
+                } else {
+                    if (use_remote)
+                        state.ui.last_chapter = id;
+                    if (!dirty)
+                        state.ui.conflict_remote.clear();
+                    state.ui.sync_status = dirty ? SyncStatus::Pending : SyncStatus::Synced;
+                }
+                Repaint();
+            });
+        }, true, false);
+    };
+    const auto local_label = Format(LangString_WEB_NOVEL_CONFLICT_LOCAL_FMT, local_item.title.c_str());
+    const auto remote_label = Format(LangString_WEB_NOVEL_CONFLICT_REMOTE_FMT, remote_item.title.c_str());
+    ScreenDialogAction actions[] = {
+        {local_label.c_str(), [choose, local_item] { choose(false, local_item); }},
+        {remote_label.c_str(), [choose, remote_item] { choose(true, remote_item); }},
+        {LangString_WEB_NOVEL_CONFLICT_CANCEL, nullptr},
+    };
+    ScreenShowChoiceDialog(state.root, LangString_WEB_NOVEL_CONFLICT_TITLE, actions, 3);
+}
 void LoadToc(BootReading boot = {}) {
+    ScreenDismissChoiceDialog();
     state.ui.busy = true;
+    state.ui.sync_status = SyncStatus::Syncing;
+    state.ui.conflict_remote.clear();
     state.ui.message = LangString_WEB_NOVEL_LOADING_TOC;
     Repaint();
     const unsigned generation = state.worker.BumpEpoch();
@@ -298,13 +346,19 @@ void LoadToc(BootReading boot = {}) {
         reader_toc->title = book_title.empty() ? book.title : book_title;
         for (const auto& item : items)
             reader_toc->entries.push_back({item.title, !item.volume});
-        auto last = service.Resume(book, data, !restoring);
-        const char* resume_source = last.empty() ? "first" : last == data.remote ? "cloud" : "local";
+        auto resolved = service.ReconcileProgress(book, data, !restoring);
+        const bool dirty = service.LoadProgress(book).dirty;
+        const char* resume_source = resolved.chapter.empty()
+                                        ? "first"
+                                        : resolved.decision == ProgressDecision::Conflict
+                                              ? "conflict"
+                                              : resolved.decision == ProgressDecision::UseRemote ? "cloud" : "local";
         auto mode = service.Translation();
         auto proxy = service.ProxySummary();
         const bool prefetch = service.Prefetch();
-        Complete(generation, [items = std::move(items), reader_toc, error = std::move(data.error), book_title, last,
-                              resume_source, boot, user, mode, proxy, prefetch] {
+        Complete(generation, [items = std::move(items), reader_toc, error = std::move(data.error), book_title,
+                              resolved = std::move(resolved), dirty, remote_id = std::move(data.remote), resume_source,
+                              boot, user, mode, proxy, prefetch] {
             ESP_LOGI("WebNovel", "directory loaded: count=%u resume=%s", (unsigned)items.size(), resume_source);
             state.ui.chapters = items;
             state.ui.reader_toc = reader_toc;
@@ -313,7 +367,14 @@ void LoadToc(BootReading boot = {}) {
             state.ui.title = book_title;
             if (!book_title.empty())
                 state.ui.novel.title = book_title;
-            state.ui.last_chapter = last;
+            state.ui.last_chapter = resolved.chapter;
+            if (resolved.decision == ProgressDecision::Conflict) {
+                state.ui.sync_status = SyncStatus::Conflict;
+                state.ui.conflict_remote = remote_id;
+            } else {
+                state.ui.sync_status = dirty ? SyncStatus::Pending : SyncStatus::Synced;
+                state.ui.conflict_remote.clear();
+            }
             if (!boot.path.empty()) {
                 state.ui.username = user;
                 state.ui.mode = mode;
@@ -328,6 +389,24 @@ void LoadToc(BootReading boot = {}) {
             }
         });
     });
+}
+void SyncProgress() {
+    if (state.ui.busy || state.ui.view != View::Toc || state.ui.sync_status == SyncStatus::Syncing)
+        return;
+    if (state.ui.sync_status == SyncStatus::Conflict) {
+        const auto find = [](const std::string& id) -> Item {
+            for (const auto& item : state.ui.chapters)
+                if (!item.volume && item.id == id)
+                    return item;
+            return {};
+        };
+        if (auto local_item = find(state.ui.last_chapter), remote_item = find(state.ui.conflict_remote);
+            !local_item.id.empty() && !remote_item.id.empty()) {
+            ShowProgressConflict(state.ui.novel, local_item, remote_item);
+            return;
+        }
+    }
+    LoadToc();
 }
 void Refresh() {
     if (state.ui.busy)
@@ -422,6 +501,8 @@ void OpenChapter(int index, StartAt start, std::string cached_path) {
             };
             request.opened = [book, chapter, translation, index, host_toc] {
                 state.ui.last_chapter = chapter.id;
+                state.ui.conflict_remote.clear();
+                state.ui.sync_status = SyncStatus::Syncing;
                 state.ui.page = index / kRows;
                 if (!state.ui.username.empty()) {
                     TouchRecent(state.ui.recent, book, chapter);
@@ -431,7 +512,9 @@ void OpenChapter(int index, StartAt start, std::string cached_path) {
                     [book, chapter](Service& service) {
                         if (!service.RecordRecent(book, chapter))
                             ESP_LOGW("WebNovel", "recent save: %s", service.error.c_str());
-                        if (!service.Shown(book, chapter)) {
+                        const bool ok = service.Shown(book, chapter);
+                        const bool dirty = service.LoadProgress(book).dirty;
+                        if (!ok) {
                             auto error = service.error;
                             ESP_LOGW("WebNovel", "reading progress: %s", error.c_str());
                             if (error == LangString_WEB_NOVEL_LOGIN_EXPIRED)
@@ -440,6 +523,12 @@ void OpenChapter(int index, StartAt start, std::string cached_path) {
                                         ScreenShowToast(error.c_str());
                                 });
                         }
+                        Worker::PostToUi([book_id = book.id, dirty] {
+                            if (state.ui.novel.id != book_id)
+                                return;
+                            state.ui.sync_status = dirty ? SyncStatus::Pending : SyncStatus::Synced;
+                            Repaint();
+                        });
                     },
                     /*needs_sd=*/true, /*cancellable=*/false);
                 if (state.ui.prefetch) {
@@ -732,6 +821,7 @@ void Render() {
     data.translation = state.ui.mode;
     data.translations = state.worker.TranslationChoices(state.worker.ActiveSite());
     data.last_chapter = state.ui.last_chapter;
+    data.sync_status = state.ui.sync_status;
     data.qr_url = state.ui.portal_url;
     data.busy = state.ui.busy;
     data.prefetch = state.ui.prefetch;
@@ -747,6 +837,7 @@ void Render() {
     actions.switch_tab = SwitchTab;
     actions.open = [source = state.ui.view](const Item& item, int index) { OpenItem(source, item, index); };
     actions.continue_reading = ContinueReading;
+    actions.sync = SyncProgress;
     if (!data.translations.empty())
         actions.set_translation = SetTranslation;
     actions.set_prefetch = SetPrefetch;

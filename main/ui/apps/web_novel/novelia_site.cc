@@ -242,37 +242,19 @@ Directory NoveliaService::LoadDirectory(const Item& book, FetchPolicy policy) {
     auto data = Fetch("/novel/" + Quote(provider) + "/" + Quote(novel_id), book.id, policy);
     auto items = NoveliaToc(data.json.get(), data.json ? &data.error : nullptr);
     return {std::move(items), NoveliaTitle(data.json.get()), Text(data.json.get(), "lastReadChapterId"),
-            std::move(data.error)};
+            std::move(data.error), data.fresh};
 }
-std::string NoveliaService::Resume(const Item& novel, const Directory& directory, bool sync) {
-    auto last = Service::Resume(novel, directory, false);
-    if (sync && !last.empty() && last != directory.remote) {
-        for (const auto& item : directory.items) {
-            if (item.id == last) {
-                Shown(novel, item);
-                break;
-            }
-        }
-    }
-    return last;
-}
-bool NoveliaService::Shown(const Item& novel, const Item& chapter) {
-    error.clear();
-    auto value = Object();
-    Set(value.get(), "chapter", chapter.id);
-    if (!Save(ProgressPath(novel), Encode(value.get())))
-        return false;
-    if (Text(config.get(), "token").empty())
-        return true;
+PushStatus NoveliaService::PushRemoteProgress(const Item& novel, const std::string& chapter_id, bool wait_for_network) {
     const auto [provider, novel_id] = SplitNovelId(novel.id);
-    auto response = Api("PUT", "/user/read-history/" + Quote(provider) + "/" + Quote(novel_id), chapter.id, false);
+    auto response = Api("PUT", "/user/read-history/" + Quote(provider) + "/" + Quote(novel_id), chapter_id,
+                        wait_for_network);
     if (response.error_code == -ENETDOWN)
-        return true; // 后台同步仅使用现有连接，离线时保留本地进度。
+        return PushStatus::Offline;
     if (response.error_code != 0 || response.status < 200 || response.status >= 300) {
         error = ApiError(response);
-        return false;
+        return PushStatus::Failed;
     }
-    return true;
+    return PushStatus::Ok;
 }
 bool NoveliaService::PrepareChapter(const Item& novel, const Item& chapter, const std::string& mode,
                                     std::string& cache_root, std::string& epub_filename,

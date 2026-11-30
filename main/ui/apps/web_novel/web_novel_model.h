@@ -55,11 +55,27 @@ struct CatalogPage {
 struct Directory {
     std::vector<Item> items;
     std::string title, remote, error;
+    bool remote_fresh = false; // true 仅当本次从实时网络拿到远端进度。
+};
+struct ProgressState {
+    std::string chapter; // L：本机当前进度
+    std::string base;    // B：上次与远端达成一致的基准进度
+    bool dirty = false;  // d：本机是否有未成功推送到远端的改动
+    bool operator==(const ProgressState& o) const {
+        return chapter == o.chapter && base == o.base && dirty == o.dirty;
+    }
+};
+enum class ProgressDecision { KeepLocal, UseRemote, PushLocal, Conflict };
+struct ProgressResolution {
+    ProgressDecision decision = ProgressDecision::KeepLocal;
+    std::string chapter; // 当前应展示的续读章节 ID
 };
 void TouchRecent(std::vector<Item>& items, const Item& novel, const Item& chapter,
                  size_t limit = kMaxRecent);
 std::string ResumeChapter(const std::vector<Item>& chapters, const std::string& local,
                           const std::string& remote);
+ProgressResolution ResolveProgress(const ProgressState& local, const std::string& remote,
+                                   bool remote_fresh, const std::vector<Item>& chapters);
 std::string EscapeXml(const std::string& text);
 std::string Quote(const std::string& text);
 } // namespace web_novel

@@ -11,7 +11,9 @@ enum class FetchPolicy { Refresh, PreferCache };
 struct Fetched {
     Json json{nullptr, cJSON_Delete};
     std::string error; // 离线回退时可同时有数据和错误提示。
+    bool fresh = false; // 本次是否来自实时网络响应。
 };
+enum class PushStatus { Ok, Offline, Failed };
 struct ChapterWriter {
     std::function<bool(const std::string&)> append_xml;
     std::function<bool(const std::string&)> embed_image;
@@ -74,8 +76,11 @@ public:
     bool RecordRecent(const Item& novel, const Item& chapter);
     virtual std::string ProgressPath(const Item& novel) const;
     std::string Last(const Item& novel);
-    virtual std::string Resume(const Item& novel, const Directory& directory, bool sync = false);
-    virtual bool Shown(const Item& novel, const Item& chapter) = 0;
+    ProgressState LoadProgress(const Item& novel);
+    bool SaveProgress(const Item& novel, const ProgressState& state);
+    ProgressResolution ReconcileProgress(const Item& novel, const Directory& directory, bool allow_push = true);
+    bool AcceptRemoteProgress(const Item& novel, const Item& chapter);
+    bool Shown(const Item& novel, const Item& chapter, bool wait_for_network = false);
     bool SetTranslation(const std::string& mode);
     bool SetPrefetch(bool enabled);
     std::string Username() const;
@@ -94,6 +99,10 @@ protected:
     virtual void AppendPortalConfig(cJSON*) const {}
     virtual proxy_transport::Response Api(const std::string& method, const std::string& path,
                                           const std::string& body = {}, bool wait_for_network = true) = 0;
+    virtual PushStatus PushRemoteProgress(const Item& novel, const std::string& chapter_id,
+                                          bool wait_for_network = false) = 0;
+    bool PushProgress(const Item& novel, const std::string& chapter_id, ProgressState& state,
+                      bool wait_for_network = false);
 
     static std::unique_ptr<proxy_transport::Dialer> Dialer(const cJSON* cfg);
     static std::string HttpError(int code);

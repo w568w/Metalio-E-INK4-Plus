@@ -26,10 +26,28 @@ std::string ResumeChapter(const std::vector<Item>& chapters, const std::string& 
         if (id.empty())
             continue;
         for (const auto& chapter : chapters)
-            if (chapter.id == id)
+            if (!chapter.volume && chapter.id == id)
                 return id;
     }
     return {};
+}
+ProgressResolution ResolveProgress(const ProgressState& local, const std::string& remote,
+                                   bool remote_fresh, const std::vector<Item>& chapters) {
+    const auto L = ResumeChapter(chapters, local.chapter, {});
+    const auto R = ResumeChapter(chapters, remote, {});
+    if (!remote_fresh)
+        return {ProgressDecision::KeepLocal, !L.empty() ? L : R};
+    if (L == R)
+        return {ProgressDecision::KeepLocal, L};
+    if (L.empty())
+        return {ProgressDecision::UseRemote, R};
+    if (R.empty())
+        return {local.dirty ? ProgressDecision::PushLocal : ProgressDecision::KeepLocal, L};
+    if (!local.dirty)
+        return {ProgressDecision::UseRemote, R};
+    if (R == local.base)
+        return {ProgressDecision::PushLocal, L};
+    return {ProgressDecision::Conflict, L};
 }
 std::string Quote(const std::string& text) {
     constexpr char hex[] = "0123456789ABCDEF";
