@@ -1,0 +1,65 @@
+#pragma once
+#include <cJSON.h>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace web_novel {
+using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
+inline Json Parse(const std::string& text) {
+    return Json(cJSON_ParseWithLength(text.data(), text.size()), cJSON_Delete);
+}
+inline Json Object() {
+    return Json(cJSON_CreateObject(), cJSON_Delete);
+}
+inline std::string Text(const cJSON* obj, const char* key) {
+    const auto* value = cJSON_GetObjectItemCaseSensitive(obj, key);
+    return cJSON_IsString(value) ? value->valuestring : "";
+}
+inline std::string Encode(const cJSON* obj) {
+    char* value = cJSON_PrintUnformatted(obj);
+    if (!value)
+        return {};
+    std::string result(value);
+    cJSON_free(value);
+    return result;
+}
+inline void Set(cJSON* obj, const char* key, const std::string& value) {
+    cJSON_DeleteItemFromObjectCaseSensitive(obj, key);
+    cJSON_AddStringToObject(obj, key, value.c_str());
+}
+template <typename... Args>
+inline std::string Format(const char* format, Args... args) {
+    std::string message(std::snprintf(nullptr, 0, format, args...), '\0');
+    std::snprintf(message.data(), message.size() + 1, format, args...);
+    return message;
+}
+constexpr size_t kMaxRecent = 32;
+struct Choice {
+    const char* id;
+    const char* title;
+};
+struct Item {
+    std::string id, title;
+    bool volume = false;
+    std::string resume_chapter{}; // 收藏条目或最近阅读附带的续读章节 ID。
+    std::string resume_title{};   // 最近阅读附带的上次阅读章节标题。
+};
+struct CatalogPage {
+    std::vector<Item> items;
+    int pages = 0;
+    bool next = false;
+    std::string error;
+};
+struct Directory {
+    std::vector<Item> items;
+    std::string title, remote, error;
+};
+void TouchRecent(std::vector<Item>& items, const Item& novel, const Item& chapter,
+                 size_t limit = kMaxRecent);
+std::string ResumeChapter(const std::vector<Item>& chapters, const std::string& local,
+                          const std::string& remote);
+std::string EscapeXml(const std::string& text);
+std::string Quote(const std::string& text);
+} // namespace web_novel

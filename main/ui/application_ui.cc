@@ -41,6 +41,7 @@
 #include "ui/apps/telephony/phone_screen.h"
 #include "ui/apps/sms/sms_incoming_notify.h"
 #include "ui/apps/linux/linux_screen.h"
+#include "ui/apps/web_novel/web_novel_screen.h"
 #include "ui/apps/wallpaper/wallpaper_screen.h"
 #include "business/sms/sms_modem.h"
 #include "ui/home/home_screen.h"
@@ -63,6 +64,8 @@ struct UiApplicationEntry {
 #if !CONFIG_PRODUCT_GLOBAL
 static const char* kWorkBuddyName = "workbuddy";
 #endif
+static const char* kNoveliaName = "Novelia";
+static const char* kNovalpieName = "Novalpie";
 static const UiApplicationEntry kApplications[] = {
     {UiAppId::Checklist, "A:ic_app_home_task.spng", &LangString_HOME_APP_TASK, ChecklistScreen::Create},
     {UiAppId::Assistant, "A:ic_app_home_teacher.spng", nullptr, AssistantScreen::Create},
@@ -73,6 +76,8 @@ static const UiApplicationEntry kApplications[] = {
     #if !CONFIG_PRODUCT_GLOBAL
     {UiAppId::WorkBuddy, "A:ic_app_home_workbuddy.spng", &kWorkBuddyName, WorkBuddyScreen::Create},
     #endif
+    {UiAppId::Novelia, "A:ic_app_home_book.spng", &kNoveliaName, WebNovelScreen::CreateNovelia},
+    {UiAppId::Novalpie, "A:ic_app_home_book.spng", &kNovalpieName, WebNovelScreen::CreateNovalpie},
     {UiAppId::Linux, "A:ic_app_home_linux.spng", &LangString_LINUX_TITLE, LinuxScreen::Create},
     {UiAppId::Store, "A:ic_app_home_cloud.spng", &LangString_STORE_TITLE, AppStoreScreen::Create},
     {UiAppId::Files, "A:ic_app_home_files.spng", &LangString_HOME_APP_FILES, FilesScreen::Create},
