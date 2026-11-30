@@ -13,6 +13,11 @@
 #include <psa/crypto.h>
 #include <string_view>
 #include <utility>
+#ifdef ESP_PLATFORM
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
 
 namespace web_novel {
 namespace {
@@ -136,34 +141,61 @@ proxy_transport::Response NovalpieService::Api(const std::string& method, const 
         return result;
     auto dialer = MakeDialer();
     auto token = Text(config.get(), "token");
-    std::vector<std::pair<std::string, std::string>> headers;
-    if (!token.empty())
-        headers.emplace_back("Authorization", "Bearer " + token);
-    if (!body.empty())
-        headers.emplace_back("Content-Type", "application/json");
-    if (path == "/reader/session-key") {
-        uint8_t random[4];
-        if (psa_crypto_init() != PSA_SUCCESS || psa_generate_random(random, sizeof(random)) != PSA_SUCCESS) {
-            result.error_code = -EIO;
-            return result;
+    const bool can_retry = method == "GET" || path == "/reader/progress";
+    const int attempts = can_retry ? 3 : 1;
+    proxy_transport::Response response;
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        std::vector<std::pair<std::string, std::string>> headers;
+        if (!token.empty())
+            headers.emplace_back("Authorization", "Bearer " + token);
+        if (!body.empty())
+            headers.emplace_back("Content-Type", "application/json");
+        if (path == "/reader/session-key") {
+            uint8_t random[4];
+            if (psa_crypto_init() != PSA_SUCCESS || psa_generate_random(random, sizeof(random)) != PSA_SUCCESS) {
+                result.error_code = -EIO;
+                return result;
+            }
+            char nonce[9];
+            std::snprintf(nonce, sizeof(nonce), "%02x%02x%02x%02x", unsigned(random[0]), unsigned(random[1]),
+                          unsigned(random[2]), unsigned(random[3]));
+            auto timestamp = std::to_string(std::time(nullptr));
+            auto signature = SignNovalpieSession(timestamp, nonce);
+            if (signature.empty()) {
+                result.error_code = -EIO;
+                return result;
+            }
+            headers.emplace_back("User-Agent", kNovalpieUserAgent);
+            headers.emplace_back("X-Client-Signature", std::move(signature));
+            headers.emplace_back("X-Client-Timestamp", std::move(timestamp));
+            headers.emplace_back("X-Client-Nonce", nonce);
         }
-        char nonce[9];
-        std::snprintf(nonce, sizeof(nonce), "%02x%02x%02x%02x", unsigned(random[0]), unsigned(random[1]),
-                      unsigned(random[2]), unsigned(random[3]));
-        auto timestamp = std::to_string(std::time(nullptr));
-        auto signature = SignNovalpieSession(timestamp, nonce);
-        if (signature.empty()) {
-            result.error_code = -EIO;
-            return result;
+        response = Request(*dialer, method, std::string(kApi) + path, body, headers);
+        if (cancelled && cancelled()) {
+            response.error_code = -ECANCELED;
+            return response;
         }
-        headers.emplace_back("User-Agent", kNovalpieUserAgent);
-        headers.emplace_back("X-Client-Signature", std::move(signature));
-        headers.emplace_back("X-Client-Timestamp", std::move(timestamp));
-        headers.emplace_back("X-Client-Nonce", nonce);
+        const bool transient = response.error_code == 0 &&
+                               (response.status == 429 || response.status == 502 || response.status == 503 ||
+                                response.status == 504);
+        if (!transient || attempt + 1 >= attempts) {
+#ifdef ESP_PLATFORM
+            if (response.error_code != 0 || response.status >= 400)
+                ESP_LOGW("Novalpie", "%s %s -> status=%d err=%d body=%.120s", method.c_str(), path.c_str(),
+                         response.status, response.error_code, response.body.c_str());
+#endif
+            return response;
+        }
+#ifdef ESP_PLATFORM
+        ESP_LOGW("Novalpie", "%s %s -> %d, retrying (%d/%d)", method.c_str(), path.c_str(), response.status,
+                 attempt + 1, attempts - 1);
+        vTaskDelay(pdMS_TO_TICKS(400 * (attempt + 1)));
+#endif
+        if (cancelled && cancelled()) {
+            response.error_code = -ECANCELED;
+            return response;
+        }
     }
-    auto response = Request(*dialer, method, std::string(kApi) + path, body, headers);
-    if (cancelled && cancelled())
-        response.error_code = -ECANCELED;
     return response;
 }
 bool NovalpieService::SaveSession(const std::string& token, const std::string& name) {
@@ -232,7 +264,7 @@ CatalogPage NovalpieService::LoadNovels(const std::string& folder, int page, int
 }
 Directory NovalpieService::LoadDirectory(const Item& book, FetchPolicy policy) {
     const auto path = "/novels/" + Quote(book.id);
-    auto detail = Fetch(path + "/detail", book.id, policy);
+    auto detail = Fetch(path + "/detail", book.id, FetchPolicy::PreferCache);
     auto chapters = Fetch(path + "/chapters", book.id + "/toc", policy);
     Directory result;
     result.title = Text(detail.json.get(), "title");
