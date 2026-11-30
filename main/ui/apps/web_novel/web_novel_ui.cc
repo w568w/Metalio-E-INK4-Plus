@@ -151,12 +151,16 @@ void Translation(lv_obj_t* content, const Page& page, const Actions& actions) {
     }
 }
 void ContinueReading(lv_obj_t* content, const Page& page, const Actions& actions) {
+    constexpr lv_coord_t kSyncWidth = UiSx(84);
     std::string chapter = LangString_WEB_NOVEL_FROM_FIRST;
     for (const auto& item : page.items)
         if (!item.volume && item.id == page.last_chapter)
             chapter = item.title;
-    auto* card = Column(content);
-    lv_obj_set_height(card, UiSy(80));
+    auto* row = Row(content, UiSy(80));
+    auto* card = Column(row);
+    lv_obj_set_width(card, 0);
+    lv_obj_set_flex_grow(card, 1);
+    lv_obj_set_height(card, LV_PCT(100));
     lv_obj_set_style_bg_color(card, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_text_color(card, lv_color_white(), 0);
@@ -167,10 +171,50 @@ void ContinueReading(lv_obj_t* content, const Page& page, const Actions& actions
     auto* label = Text(card, chapter, true);
     const int caption_height = UiFont()->line_height;
     const int available = UiSy(80) - 2 * UiSx(12) - UiSy(4) - caption_height;
-    FitLeft(label, DISPLAY_CONTENT_W - 2 * kPad - 2 * UiSx(12), available, TitleFont());
+    const int card_width = DISPLAY_CONTENT_W - 2 * kPad - (actions.sync ? kSyncWidth + UiSx(8) : 0);
+    FitLeft(label, card_width - 2 * UiSx(12), available, TitleFont());
     Click(card, actions.continue_reading);
     if (page.busy)
         lv_obj_add_state(card, LV_STATE_DISABLED);
+
+    if (!actions.sync)
+        return;
+    const char* icon = FONT_AWESOME_CIRCLE_CHECK;
+    const char* status_text = LangString_WEB_NOVEL_SYNC_SYNCED;
+    switch (page.sync_status) {
+    case SyncStatus::Synced:
+        break;
+    case SyncStatus::Syncing:
+        icon = FONT_AWESOME_ARROWS_ROTATE;
+        status_text = LangString_WEB_NOVEL_SYNC_SYNCING;
+        break;
+    case SyncStatus::Pending:
+        icon = FONT_AWESOME_CLOUD_ARROW_UP;
+        status_text = LangString_WEB_NOVEL_SYNC_PENDING;
+        break;
+    case SyncStatus::Conflict:
+        icon = FONT_AWESOME_TRIANGLE_EXCLAMATION;
+        status_text = LangString_WEB_NOVEL_SYNC_CONFLICT;
+        break;
+    }
+    auto* sync = Column(row);
+    lv_obj_set_size(sync, kSyncWidth, LV_PCT(100));
+    lv_obj_set_flex_align(sync, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(sync, UiSy(4), 0);
+    auto* glyph = Text(sync, icon);
+    lv_obj_set_style_text_font(glyph, &font_awesome_30_1, 0);
+    auto* small = UiFont(UiFontRole::Caption);
+    auto* caption = Text(sync, status_text);
+    lv_obj_set_style_text_font(caption, small ? small : UiFont(), 0);
+    if (page.sync_status == SyncStatus::Conflict) {
+        lv_obj_set_style_border_side(caption, LV_BORDER_SIDE_BOTTOM, 0);
+        lv_obj_set_style_border_width(caption, UiSx(1), 0);
+        lv_obj_set_style_border_color(caption, lv_color_black(), 0);
+        lv_obj_set_style_pad_bottom(caption, UiSy(2), 0);
+    }
+    Click(sync, actions.sync);
+    if (page.busy || page.sync_status == SyncStatus::Syncing)
+        lv_obj_add_state(sync, LV_STATE_DISABLED);
 }
 void Empty(lv_obj_t* parent, const Page& page, const Actions& actions) {
     auto* box = Column(parent);

@@ -19,8 +19,6 @@ public:
     CatalogPage LoadNovels(const std::string& folder, int page, int page_size,
                            bool force_refresh = false) override;
     Directory LoadDirectory(const Item& book, FetchPolicy policy = FetchPolicy::Refresh) override;
-    std::string Resume(const Item& novel, const Directory& directory, bool sync = false) override;
-    bool Shown(const Item& novel, const Item& chapter) override;
 
     bool PrepareChapter(const Item& novel, const Item& chapter, const std::string& mode,
                         std::string& cache_root, std::string& epub_filename,
@@ -34,5 +32,7 @@ protected:
     void OnInit() override;
     proxy_transport::Response Api(const std::string& method, const std::string& path,
                                   const std::string& body = {}, bool wait_for_network = true) override;
+    PushStatus PushRemoteProgress(const Item& novel, const std::string& chapter_id,
+                                  bool wait_for_network = false) override;
 };
 } // namespace web_novel

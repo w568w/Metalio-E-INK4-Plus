@@ -72,4 +72,40 @@ int main(int argc, char** argv) {
     TouchRecent(recent, {"b3", "Book 3"}, {"c4", "Chapter 4"}, 3);
     TouchRecent(recent, {"b4", "Book 4"}, {"c5", "Chapter 5"}, 3);
     assert(recent.size() == 3 && recent[0].id == "b4" && recent[2].id == "b1");
+
+    // 三方进度消解：全 4 种情形 + 离线缓存 + 巧合一致 + 失效章节
+    const std::vector<Item> toc_items = {
+        {"", "卷一", true}, {"c1", "第一章", false}, {"c2", "第二章", false}, {"c3", "第三章", false}};
+    // 离线/非实时：绝不触发消解或冲突
+    auto r = ResolveProgress({"c1", "c1", false}, "c3", false, toc_items);
+    assert(r.decision == ProgressDecision::KeepLocal && r.chapter == "c1");
+    r = ResolveProgress({"", "", false}, "c3", false, toc_items);
+    assert(r.decision == ProgressDecision::KeepLocal && r.chapter == "c3");
+    // 情形 1：都未改
+    r = ResolveProgress({"c2", "c2", false}, "c2", true, toc_items);
+    assert(r.decision == ProgressDecision::KeepLocal && r.chapter == "c2");
+    // 情形 2：仅远端改（含前进与回看）
+    r = ResolveProgress({"c1", "c1", false}, "c3", true, toc_items);
+    assert(r.decision == ProgressDecision::UseRemote && r.chapter == "c3");
+    r = ResolveProgress({"c3", "c3", false}, "c1", true, toc_items);
+    assert(r.decision == ProgressDecision::UseRemote && r.chapter == "c1");
+    // 首次无本地记录
+    r = ResolveProgress({}, "c2", true, toc_items);
+    assert(r.decision == ProgressDecision::UseRemote && r.chapter == "c2");
+    // 情形 3：仅本地改（远端仍停在 base，含前进与回看）
+    r = ResolveProgress({"c3", "c1", true}, "c1", true, toc_items);
+    assert(r.decision == ProgressDecision::PushLocal && r.chapter == "c3");
+    r = ResolveProgress({"c1", "c3", true}, "c3", true, toc_items);
+    assert(r.decision == ProgressDecision::PushLocal && r.chapter == "c1");
+    // 情形 4：两端都改（真冲突，含旧数据 base 为空）
+    r = ResolveProgress({"c2", "c1", true}, "c3", true, toc_items);
+    assert(r.decision == ProgressDecision::Conflict && r.chapter == "c2");
+    r = ResolveProgress({"c2", "", true}, "c3", true, toc_items);
+    assert(r.decision == ProgressDecision::Conflict && r.chapter == "c2");
+    // 巧合一致（两端都读到 c3）：直接收敛
+    r = ResolveProgress({"c3", "c1", true}, "c3", true, toc_items);
+    assert(r.decision == ProgressDecision::KeepLocal && r.chapter == "c3");
+    // 远端章节已从目录删除且本地未改：保留本地
+    r = ResolveProgress({"c2", "c2", false}, "deleted", true, toc_items);
+    assert(r.decision == ProgressDecision::KeepLocal && r.chapter == "c2");
 }
