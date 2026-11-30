@@ -18,6 +18,7 @@
 #include "assets/lang_reader.h"
 #include "assets/lang_screen.h"
 #include "assets/lang_linux.h"
+#include "assets/lang_web_novel.h"
 #include "assets/lang_wallpaper.h"
 #include "assets/lang_workbuddy.h"
 #include "infra/storage/settings.h"
@@ -56,6 +57,116 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(LINUX_SD_BUSY, "SD 卡暂不可用，请关闭 USB 传输", "SD unavailable. Turn off USB transfer.")                                                                                           \
     X(LINUX_IMAGE_SIZE_ERROR, "镜像为空或超过虚拟机的内存上限", "Image is empty or exceeds guest memory")                                                                                  \
     X(LINUX_IMAGE_READ_ERROR, "镜像读取不完整，请检查文件和 SD 卡", "Image read failed. Check file and SD card.")                                                                          \
+    X(WEB_NOVEL_BACK, "返回", "Back")                                                                                                                                                      \
+    X(WEB_NOVEL_SETTINGS, "设置", "Settings")                                                                                                                                              \
+    X(WEB_NOVEL_FROM_FIRST, "从第一章开始", "Start from chapter one")                                                                                                                      \
+    X(WEB_NOVEL_START_READING, "开始阅读", "Start reading")                                                                                                                                \
+    X(WEB_NOVEL_CONTINUE_READING, "继续阅读", "Continue reading")                                                                                                                          \
+    X(WEB_NOVEL_LOGIN_TO_VIEW, "登录后查看收藏", "Log in to view favorites")                                                                                                               \
+    X(WEB_NOVEL_NO_ITEMS, "暂无内容", "No items")                                                                                                                                          \
+    X(WEB_NOVEL_LOGIN_ON_PHONE, "在手机上完成账号登录", "Complete sign-in on your phone")                                                                                                  \
+    X(WEB_NOVEL_SCAN_LOGIN, "扫码登录", "Scan to log in")                                                                                                                                  \
+    X(WEB_NOVEL_REFRESH, "刷新", "Refresh")                                                                                                                                                \
+    X(WEB_NOVEL_UNNAMED, "未命名", "Untitled")                                                                                                                                             \
+    X(WEB_NOVEL_LAST_READ, "上次", "Last read")                                                                                                                                            \
+    X(WEB_NOVEL_PAGE_FMT, "第 %d 页", "Page %d")                                                                                                                                           \
+    X(WEB_NOVEL_ACCOUNT_CONNECTION, "账号与连接", "Account & connection")                                                                                                                  \
+    X(WEB_NOVEL_ACCOUNT_FMT, "当前登录：%s", "Logged in: %s")                                                                                                                              \
+    X(WEB_NOVEL_LOGGED_OUT, "未登录", "Not logged in")                                                                                                                                     \
+    X(WEB_NOVEL_PROXY_FMT, "当前代理：%s", "Proxy: %s")                                                                                                                                    \
+    X(WEB_NOVEL_PROXY_DIRECT, "未启用（直连）", "Disabled (direct)")                                                                                                                       \
+    X(WEB_NOVEL_PROXY_UNCONFIGURED, "Trojan（未配置）", "Trojan (not configured)")                                                                                                         \
+    X(WEB_NOVEL_PHONE_SETUP, "通过 WiFi 配置账户与代理设置", "Set up account & proxy via Wi-Fi")                                                                                           \
+    X(WEB_NOVEL_LOGOUT, "退出登录", "Log out")                                                                                                                                             \
+    X(WEB_NOVEL_READING_EXPERIENCE, "阅读体验", "Reading experience")                                                                                                                      \
+    X(WEB_NOVEL_PREFETCH, "下一章预取", "Prefetch next chapter")                                                                                                                           \
+    X(WEB_NOVEL_ON, "开启", "On")                                                                                                                                                          \
+    X(WEB_NOVEL_OFF, "关闭", "Off")                                                                                                                                                        \
+    X(WEB_NOVEL_PREFETCH_HINT, "提前缓存下一章，方便翻章时快速阅读", "Cache the next chapter for faster reading")                                                                          \
+    X(WEB_NOVEL_SCAN_SETUP, "扫码配置代理与账号", "Scan to set up your proxy and sign in")                                                                                                 \
+    X(WEB_NOVEL_OPEN_LOGIN, "打开登录页面", "Open sign-in page")                                                                                                                           \
+    X(WEB_NOVEL_NEW_QR, "重新生成二维码", "Generate a new QR code")                                                                                                                        \
+    X(WEB_NOVEL_PROXY_SAVED, "代理设置已保存", "Proxy settings saved")                                                                                                                     \
+    X(WEB_NOVEL_PROXY_TEST_OK, "连接成功；点击「保存代理」后生效", "Connected. Save the proxy settings to apply them.")                                                                    \
+    X(WEB_NOVEL_FORM_LOGIN_OK, "登录成功，请返回设备", "Logged in. Return to the device.")                                                                                                 \
+    X(WEB_NOVEL_FORM_INVALID, "无效操作", "Invalid action")                                                                                                                                \
+    X(WEB_NOVEL_CACHE_TITLE, "本地缓存", "Local cache")                                                                                                                                    \
+    X(WEB_NOVEL_CACHE_HINT, "点「统计缓存」查看占用", "Measure cache to check storage usage")                                                                                              \
+    X(WEB_NOVEL_CACHE_MB_FMT, "已使用 %.1f MB，共 %d 个文件", "Used %.1f MB in %d files")                                                                                                  \
+    X(WEB_NOVEL_CACHE_KB_FMT, "已使用 %.1f KB，共 %d 个文件", "Used %.1f KB in %d files")                                                                                                  \
+    X(WEB_NOVEL_CACHE_EMPTY, "无缓存", "No cache")                                                                                                                                         \
+    X(WEB_NOVEL_CACHE_CLEARED, "缓存已清空", "Cache cleared")                                                                                                                              \
+    X(WEB_NOVEL_CACHE_CLEAR_FAILED, "删除缓存失败，请检查 SD 卡", "Could not clear cache. Check the SD card.")                                                                             \
+    X(WEB_NOVEL_CACHE_MEASURE_FAILED, "统计缓存失败，请检查 SD 卡", "Could not measure cache. Check the SD card.")                                                                         \
+    X(WEB_NOVEL_CACHE_MEASURE, "统计缓存", "Measure cache")                                                                                                                                \
+    X(WEB_NOVEL_CACHE_CLEAR, "删除缓存", "Clear cache")                                                                                                                                    \
+    X(WEB_NOVEL_FAVORITES_INVALID, "收藏夹响应格式错误", "Unexpected favorites data")                                                                                                      \
+    X(WEB_NOVEL_FOLDER_ID_MISSING, "收藏夹标识缺失", "Favorite folder has no id")                                                                                                          \
+    X(WEB_NOVEL_FOLDER_UNNAMED, "收藏夹", "Favorites")                                                                                                                                     \
+    X(WEB_NOVEL_NOVELS_INVALID, "小说列表响应格式错误", "Unexpected novel list data")                                                                                                      \
+    X(NOVELIA_NOVEL_ID_MISSING, "小说标识缺失", "Novel has no id")                                                                                                                         \
+    X(WEB_NOVEL_TOC_INVALID, "小说目录响应格式错误", "Unexpected chapter list data")                                                                                                       \
+    X(WEB_NOVEL_LOGIN_RESPONSE_INVALID, "无效登录响应", "Unexpected sign-in response")                                                                                                     \
+    X(WEB_NOVEL_CREDENTIALS_REQUIRED, "请输入账号和密码", "Enter the account and password")                                                                                                \
+    X(WEB_NOVEL_NO_SD, "请插入 SD 卡并关闭 U 盘传输", "Insert the SD card and turn off USB transfer")                                                                                      \
+    X(WEB_NOVEL_SAVE_FAILED, "无法保存 SD 文件", "Could not save to the SD card")                                                                                                          \
+    X(WEB_NOVEL_PROXY_INCOMPLETE, "请填写 Trojan 服务器、端口和密码", "Fill in the Trojan server, port and password")                                                                      \
+    X(NOVELIA_TRANSLATION_UNSUPPORTED, "不支持的翻译", "Unsupported translation")                                                                                                          \
+    X(NOVELIA_TRANSLATION_UNAVAILABLE, "所选翻译尚不可用，请切换翻译", "This translation is not available yet")                                                                            \
+    X(NOVELIA_TRANSLATION_AVAILABLE_FMT, "所选翻译尚不可用，可切换为：%s", "This translation is not available. Choose: %s")                                                                \
+    X(NOVELIA_TRANSLATION_SOURCE, "原文", "Original")                                                                                                                                      \
+    X(WEB_NOVEL_CHAPTER_DIR_FAILED, "无法创建章节目录", "Could not create the chapter work directory")                                                                                     \
+    X(WEB_NOVEL_CHAPTER_TEXT_FAILED, "章节正文写入失败", "Could not write the chapter text")                                                                                               \
+    X(WEB_NOVEL_CHAPTER_SAVE_FAILED, "章节写入失败，请检查 SD 卡", "Could not save the chapter. Check the SD card.")                                                                       \
+    X(WEB_NOVEL_IMAGE_ALT, "插图", "Illustration")                                                                                                                                         \
+    X(WEB_NOVEL_IMAGE_PLACEHOLDER, "[插图下载失败或格式不支持]", "[Illustration unavailable]")                                                                                             \
+    X(NOVALPIE_ROUTE_BLOCKED, "Novalpie 拒绝了当前网络的请求，请检查代理设置（403）",                                                                                                      \
+      "Novalpie rejected this network route. Check proxy settings (403).")                                                                                                                 \
+    X(NOVALPIE_CAPTCHA_REQUIRED, "请完成人机验证", "Complete the verification")                                                                                                            \
+    X(NOVALPIE_UNGROUPED, "未分组", "Ungrouped")                                                                                                                                           \
+    X(NOVALPIE_READER_SESSION_DENIED, "Novalpie 拒绝发放阅读会话", "Novalpie denied the reading session")                                                                                  \
+    X(NOVALPIE_SESSION_IMPORT_HINT,                                                                                                                                                        \
+      "在电脑打开 Novalpie 的开发者工具，进入「应用 → 本地存储 → https://novalpie.cc」，复制 auth_token 的值。",                                                                         \
+      "Open Novalpie DevTools on desktop, go to Application -> Local Storage -> https://novalpie.cc, and copy auth_token.")                                                                \
+    X(WEB_NOVEL_TAB_FAVORITES, "收藏夹", "Favorites")                                                                                                                                      \
+    X(WEB_NOVEL_TAB_RECENT, "最近阅读", "Recent")                                                                                                                                          \
+    X(WEB_NOVEL_NO_RECENT, "暂无最近阅读", "No recent novels")                                                                                                                             \
+    X(WEB_NOVEL_NOVELS_HEADING, "收藏小说", "Novels")                                                                                                                                      \
+    X(WEB_NOVEL_TOC_HEADING, "小说目录", "Chapters")                                                                                                                                       \
+    X(WEB_NOVEL_SETTINGS_HEADING_FMT, "%s 设置", "%s settings")                                                                                                                            \
+    X(WEB_NOVEL_LOGIN_HEADING, "手机登录", "Phone sign-in")                                                                                                                                \
+    X(WEB_NOVEL_LOGIN_HINT, "手机与设备连接同一 Wi-Fi", "Connect your phone to the same Wi-Fi")                                                                                            \
+    X(WEB_NOVEL_LOADING_FOLDERS, "正在读取收藏夹…", "Loading favorites…")                                                                                                                  \
+    X(WEB_NOVEL_LOADING_NOVELS, "正在读取小说…", "Loading novels…")                                                                                                                        \
+    X(WEB_NOVEL_LOADING_TOC, "正在读取目录…", "Loading chapters…")                                                                                                                         \
+    X(WEB_NOVEL_LOADING_CHAPTER, "正在下载章节…", "Downloading chapter…")                                                                                                                  \
+    X(WEB_NOVEL_FIRST_CHAPTER, "已是第一章", "This is the first chapter")                                                                                                                  \
+    X(WEB_NOVEL_LAST_CHAPTER, "已是最新章节", "This is the latest chapter")                                                                                                                \
+    X(WEB_NOVEL_STARTING_PORTAL, "正在启动手机登录页…", "Starting the phone sign-in page…")                                                                                                \
+    X(WEB_NOVEL_PORTAL_READY, "请配置代理并登录", "Set up the proxy, then sign in")                                                                                                        \
+    X(WEB_NOVEL_PORTAL_PROCESSING, "正在处理，请稍候…", "Processing, please wait…")                                                                                                        \
+    X(WEB_NOVEL_PORTAL_BUSY, "设备忙，请稍后重试", "Device is busy, please try again")                                                                                                     \
+    X(WEB_NOVEL_PORTAL_CLOSED, "登录页面已关闭，请重新扫码", "The sign-in page closed. Scan again.")                                                                                       \
+    X(WEB_NOVEL_PORTAL_FAILED, "登录服务启动失败，请重试", "Could not start the sign-in page. Try again.")                                                                                 \
+    X(WEB_NOVEL_SETTING_SAVE_FAILED, "设置保存失败", "Could not save the setting")                                                                                                         \
+    X(WEB_NOVEL_LOGOUT_DONE, "已退出登录", "Logged out")                                                                                                                                   \
+    X(WEB_NOVEL_LOGOUT_FAILED, "退出登录保存失败", "Could not save the logout")                                                                                                            \
+    X(WEB_NOVEL_QUEUE_FULL, "工作队列已满，请稍后重试", "Busy, try again later")                                                                                                           \
+    X(WEB_NOVEL_QUEUE_CREATE_FAILED, "无法创建工作队列", "Could not create the work queue")                                                                                                \
+    X(WEB_NOVEL_WORKER_FAILED, "无法启动后台任务", "Could not start the background task")                                                                                                  \
+    X(WEB_NOVEL_SD_BUSY, "SD 卡正在切换或待机，请稍后重试", "The SD card is busy. Try again.")                                                                                             \
+    X(WEB_NOVEL_IMAGE_WRITE_FAILED, "章节插图写入失败，请检查 SD 卡", "Could not write chapter image. Check the SD card.")                                                                 \
+    X(WEB_NOVEL_HTTP_INVALID_REQUEST, "无效 HTTP 请求", "Invalid HTTP request")                                                                                                            \
+    X(WEB_NOVEL_HTTP_UNSUPPORTED_METHOD, "不支持的 HTTP 方法", "Unsupported HTTP method")                                                                                                  \
+    X(WEB_NOVEL_HTTP_RESPONSE_TOO_LARGE, "响应过大", "Response too large")                                                                                                                 \
+    X(WEB_NOVEL_HTTP_PROTOCOL_ERROR, "协议错误或响应不完整", "Protocol error or incomplete response")                                                                                      \
+    X(WEB_NOVEL_CONNECTION_FAILED_FMT, "连接失败：%d", "Connection failed: %d")                                                                                                            \
+    X(WEB_NOVEL_LOGIN_FAILED_FMT, "登录失败：%d", "Login failed: %d")                                                                                                                      \
+    X(WEB_NOVEL_REQUEST_FAILED_FMT, "请求失败：%d", "Request failed: %d")                                                                                                                  \
+    X(WEB_NOVEL_CANCELLED, "操作已取消", "Operation cancelled")                                                                                                                            \
+    X(WEB_NOVEL_NETWORK_NOT_READY, "Wi-Fi 尚未连接，请检查网络", "Wi-Fi is not connected. Check the network.")                                                                             \
+    X(WEB_NOVEL_LOGIN_EXPIRED, "登录已失效，请扫码登录", "Session expired. Scan the code to log in.")                                                                                      \
+    X(WEB_NOVEL_OFFLINE_CACHE, "（显示离线缓存）", " (showing offline cache)")                                                                                                             \
     X(SETTINGS_STORAGE_USB_CAMERA_RESTART, "USB摄像头占用中，请重启后再使用U盘。",                                                                                                         \
       "USB camera is in use. Restart before using USB disk.")                                                                                                                              \
     X(TOUCH_MISSING_HINT, "未检测到触摸屏，请关机后检查连接。",                                                                                                                            \
