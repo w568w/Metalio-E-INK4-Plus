@@ -11,10 +11,15 @@
 extern "C" void fontpack_emulator_set_path(const char*);
 extern "C" void HapticAttachClick(lv_obj_t*) {}
 const char* LangCode = "zh-CN";
+const char* LangString_BT_HID_SPACE = "空格";
 extern "C" bool UiThemeIsDark(void) { return false; }
 void ScreenScrollbarAttach(lv_obj_t*) {}
 void ScreenScrollbarShow(lv_obj_t*) {}
 bool ScreenScrollbarVisible(lv_obj_t*) { return true; }
+struct ScreenScrollbarRangeStyle;
+void ScreenScrollbarDrawRange(lv_event_t*, int64_t, int64_t, int, const ScreenScrollbarRangeStyle&) {}
+void ScreenConfigurePagedViewport(lv_obj_t*, bool, lv_event_cb_t, lv_obj_t*, lv_obj_t*) {}
+void ScreenHandlePagedGesture(lv_event_t*, bool (*)(void*, int), void*) {}
 const lv_font_t* UiFont(UiFontRole role) {
     switch (role) {
         case UiFontRole::Title:
