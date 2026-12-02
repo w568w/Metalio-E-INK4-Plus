@@ -25,6 +25,7 @@ static int novalpie_progress_status = 200;
 static std::string novalpie_progress_chapter = "93";
 static bool fail_novalpie_progress = false;
 static int novalpie_chapters_503 = 0;
+static std::string novalpie_chapters_override;
 static int novalpie_connection_status = 200;
 static std::string image_body = "image-bytes";
 static int scratch_commits = 0;
@@ -85,6 +86,8 @@ Response Request(proxy_transport::Dialer&, const std::string& method, const std:
             --novalpie_chapters_503;
             return {503, {}, {}, 0};
         }
+        if (!novalpie_chapters_override.empty())
+            return {200, {}, novalpie_chapters_override, 0};
         return {200, {}, R"({"success":true,"data":[{"id":91,"title":"Chapter"},{"id":93,"title":"Next"}]})", 0};
     }
     if (url == "https://novalpie.cc/api/reader/progress?novel_id=90")
@@ -412,6 +415,27 @@ int main(int argc, char** argv) {
     assert(rec.decision == web_novel::ProgressDecision::UseRemote && rec.chapter == "93");
     assert(novalpie.ImportSession("reader-two"));
     assert(novalpie.Last(web_book).empty());
+    // 长篇小说目录流式解析：2500 章、嵌套字段与 Unicode 转义均正确提取；非法 JSON 返回 TOC_INVALID。
+    {
+        std::string big = R"({"success":true,"meta":{"nested":[1,{"k":"\"v\""}]},"data":[)";
+        for (int i = 1; i <= 2500; ++i) {
+            if (i > 1)
+                big.push_back(',');
+            big += R"({"novel_id":90,"chapter_number":)" + std::to_string(i) +
+                   R"(,"id":)" + std::to_string(10000 + i) +
+                   R"(,"title":"\u7b2c)" + std::to_string(i) + R"(\u7ae0 \"test\"","extra":{"a":[1,2],"b":null},"is_free":true})";
+        }
+        big += "]}";
+        novalpie_chapters_override = std::move(big);
+        const auto long_dir = novalpie.LoadDirectory(web_book);
+        assert(long_dir.error.empty() && long_dir.items.size() == 2500);
+        assert(long_dir.items.front().id == "10001" && long_dir.items.front().title == "第1章 \"test\"");
+        assert(long_dir.items.back().id == "12500" && long_dir.items.back().title == "第2500章 \"test\"");
+        novalpie_chapters_override = R"({"success":true,"data":"not-an-array"})";
+        const auto bad_dir = novalpie.LoadDirectory(web_book);
+        assert(bad_dir.items.empty() && bad_dir.error == LangString_WEB_NOVEL_TOC_INVALID);
+        novalpie_chapters_override.clear();
+    }
     novalpie_session_allowed = false;
     assert(!web_novel::Download(novalpie, web_book, web_chapter, "").error.empty());
 
