@@ -49,6 +49,226 @@ std::string Id(const cJSON* object, const char* key) {
     }
     return {};
 }
+
+// 流式解析 /novels/{id}/chapters 的 "data" 数组，只提取 id 与 title。
+// 避免 cJSON 为上千章节的短键名（<=16B）在内部 SRAM 中分配数万个小块导致 OOM 重启。
+struct JsonScanner {
+    const char* p;
+    const char* end;
+
+    void SkipWs() {
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n'))
+            ++p;
+    }
+    bool Consume(char ch) {
+        SkipWs();
+        if (p < end && *p == ch) {
+            ++p;
+            return true;
+        }
+        return false;
+    }
+    static bool Hex4(const char* s, uint32_t& out) {
+        out = 0;
+        for (int i = 0; i < 4; ++i) {
+            const char c = s[i];
+            out <<= 4;
+            if (c >= '0' && c <= '9') out |= static_cast<uint32_t>(c - '0');
+            else if (c >= 'a' && c <= 'f') out |= static_cast<uint32_t>(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') out |= static_cast<uint32_t>(c - 'A' + 10);
+            else return false;
+        }
+        return true;
+    }
+    static void AppendUtf8(std::string& out, uint32_t cp) {
+        if (cp < 0x80) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp <= 0x10FFFF) {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+    bool ReadString(std::string* out) {
+        if (!Consume('"'))
+            return false;
+        if (out)
+            out->clear();
+        while (p < end) {
+            const char c = *p++;
+            if (c == '"')
+                return true;
+            if (c != '\\') {
+                if (out)
+                    out->push_back(c);
+                continue;
+            }
+            if (p >= end)
+                return false;
+            const char esc = *p++;
+            if (!out) {
+                if (esc == 'u') {
+                    if (end - p < 4)
+                        return false;
+                    p += 4;
+                }
+                continue;
+            }
+            switch (esc) {
+            case '"': case '\\': case '/': out->push_back(esc); break;
+            case 'b': out->push_back('\b'); break;
+            case 'f': out->push_back('\f'); break;
+            case 'n': out->push_back('\n'); break;
+            case 'r': out->push_back('\r'); break;
+            case 't': out->push_back('\t'); break;
+            case 'u': {
+                uint32_t cp = 0;
+                if (end - p < 4 || !Hex4(p, cp))
+                    return false;
+                p += 4;
+                if (cp >= 0xD800 && cp <= 0xDBFF && end - p >= 6 && p[0] == '\\' && p[1] == 'u') {
+                    uint32_t low = 0;
+                    if (Hex4(p + 2, low) && low >= 0xDC00 && low <= 0xDFFF) {
+                        p += 6;
+                        cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                    }
+                }
+                AppendUtf8(*out, cp);
+                break;
+            }
+            default:
+                return false;
+            }
+        }
+        return false;
+    }
+    bool SkipValue() {
+        SkipWs();
+        if (p >= end)
+            return false;
+        if (*p == '"')
+            return ReadString(nullptr);
+        if (*p == '{' || *p == '[') {
+            int depth = 0;
+            while (p < end) {
+                const char c = *p;
+                if (c == '"') {
+                    if (!ReadString(nullptr))
+                        return false;
+                    continue;
+                }
+                if (c == '{' || c == '[')
+                    ++depth;
+                else if (c == '}' || c == ']') {
+                    if (--depth == 0) {
+                        ++p;
+                        return true;
+                    }
+                }
+                ++p;
+            }
+            return false;
+        }
+        const char* start = p;
+        while (p < end && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n')
+            ++p;
+        return p > start;
+    }
+    bool ReadNumericId(std::string& out) {
+        SkipWs();
+        if (p >= end)
+            return false;
+        if (*p == '"') {
+            std::string raw;
+            if (!ReadString(&raw))
+                return false;
+            if (IsValidNumericId(raw))
+                out = std::move(raw);
+            return true;
+        }
+        const char* start = p;
+        while (p < end && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n')
+            ++p;
+        if (p == start)
+            return false;
+        std::string raw(start, static_cast<size_t>(p - start));
+        if (IsValidNumericId(raw))
+            out = std::move(raw);
+        return true;
+    }
+};
+
+bool ParseNovalpieChapters(const std::string& json, std::vector<Item>& out) {
+    JsonScanner sc{json.data(), json.data() + json.size()};
+    if (!sc.Consume('{'))
+        return false;
+    std::string key;
+    if (sc.Consume('}'))
+        return false;
+    for (;;) {
+        if (!sc.ReadString(&key) || !sc.Consume(':'))
+            return false;
+        if (key == "data") {
+            if (!sc.Consume('['))
+                return false;
+            if (sc.Consume(']'))
+                return true;
+            for (;;) {
+                sc.SkipWs();
+                if (sc.p < sc.end && *sc.p == '{') {
+                    ++sc.p;
+                    std::string id, title;
+                    if (!sc.Consume('}')) {
+                        for (;;) {
+                            if (!sc.ReadString(&key) || !sc.Consume(':'))
+                                return false;
+                            if (key == "id") {
+                                if (!sc.ReadNumericId(id))
+                                    return false;
+                            } else if (key == "title") {
+                                sc.SkipWs();
+                                if (sc.p < sc.end && *sc.p == '"') {
+                                    if (!sc.ReadString(&title))
+                                        return false;
+                                } else if (!sc.SkipValue()) {
+                                    return false;
+                                }
+                            } else if (!sc.SkipValue()) {
+                                return false;
+                            }
+                            if (sc.Consume('}'))
+                                break;
+                            if (!sc.Consume(','))
+                                return false;
+                        }
+                    }
+                    if (!id.empty())
+                        out.push_back({std::move(id), std::move(title), false});
+                } else if (!sc.SkipValue()) {
+                    return false;
+                }
+                if (sc.Consume(']'))
+                    return true;
+                if (!sc.Consume(','))
+                    return false;
+            }
+        }
+        if (!sc.SkipValue())
+            return false;
+        if (sc.Consume('}'))
+            return false;
+        if (!sc.Consume(','))
+            return false;
+    }
+}
 } // namespace
 
 void NovalpieService::AppendPortalConfig(cJSON* visible) const {
@@ -265,21 +485,17 @@ CatalogPage NovalpieService::LoadNovels(const std::string& folder, int page, int
 Directory NovalpieService::LoadDirectory(const Item& book, FetchPolicy policy) {
     const auto path = "/novels/" + Quote(book.id);
     auto detail = Fetch(path + "/detail", book.id, FetchPolicy::PreferCache);
-    auto chapters = Fetch(path + "/chapters", book.id + "/toc", policy);
     Directory result;
     result.title = Text(detail.json.get(), "title");
+    auto chapters = FetchRaw(path + "/chapters", book.id + "/toc", policy, [&](const std::string& raw) {
+        result.items.clear();
+        return ParseNovalpieChapters(raw, result.items);
+    });
     result.error = std::move(chapters.error);
-    const auto* entries = Field(chapters.json.get(), "data");
-    if (!cJSON_IsArray(entries)) {
-        if (chapters.json)
+    if (!chapters.ok) {
+        if (result.error.empty())
             result.error = LangString_WEB_NOVEL_TOC_INVALID;
         return result;
-    }
-    const cJSON* entry;
-    cJSON_ArrayForEach(entry, entries) {
-        auto id = Id(entry, "id");
-        if (!id.empty())
-            result.items.push_back({std::move(id), Text(entry, "title"), false});
     }
     // 网页从收藏夹打开时用书架条目的 reading_status；实时进度有可读章节时优先。
     result.remote = ResumeChapter(result.items, book.resume_chapter, Id(detail.json.get(), "lastChapterId"));
