@@ -13,6 +13,11 @@ struct Fetched {
     std::string error; // 离线回退时可同时有数据和错误提示。
     bool fresh = false; // 本次是否来自实时网络响应。
 };
+struct FetchedStream {
+    bool ok = false;
+    bool fresh = false;
+    std::string error;
+};
 enum class PushStatus { Ok, Offline, Failed };
 struct ChapterWriter {
     std::function<bool(const std::string&)> append_xml;
@@ -68,6 +73,8 @@ public:
     // 通用读写、缓存、设置与进度。
     Fetched Fetch(const std::string& path, const std::string& cache_key,
                   FetchPolicy policy = FetchPolicy::Refresh);
+    FetchedStream FetchRaw(const std::string& path, const std::string& cache_key, FetchPolicy policy,
+                           const std::function<bool(const std::string&)>& accept);
     std::string Read(const std::string& path);
     bool Save(const std::string& path, const std::string& text);
     std::string AccountRoot() const;

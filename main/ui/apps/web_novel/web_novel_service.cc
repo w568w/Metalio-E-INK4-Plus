@@ -286,28 +286,42 @@ Json Service::ReadSnapshot(const std::string& cache_key) {
     return Parse(Read(AccountRoot() + "/snapshots/" + sd_file::Key(cache_key) + ".json"));
 }
 Fetched Service::Fetch(const std::string& path, const std::string& cache_key, FetchPolicy policy) {
+    Json result{nullptr, cJSON_Delete};
+    auto status = FetchRaw(path, cache_key, policy, [&](const std::string& body) {
+        result = Parse(body);
+        return result != nullptr;
+    });
+    if (!status.ok && status.error.empty())
+        status.error = LangString_WEB_NOVEL_HTTP_PROTOCOL_ERROR;
+    return {std::move(result), std::move(status.error), status.fresh};
+}
+FetchedStream Service::FetchRaw(const std::string& path, const std::string& cache_key, FetchPolicy policy,
+                                const std::function<bool(const std::string&)>& accept) {
     auto cache = AccountRoot() + "/snapshots/" + sd_file::Key(cache_key) + ".json";
     if (policy == FetchPolicy::PreferCache) {
-        auto saved = Parse(Read(cache));
-        if (saved) {
+        auto saved = Read(cache);
+        if (!saved.empty() && accept(saved)) {
 #ifdef ESP_PLATFORM
             ESP_LOGI("WebNovel", "snapshot cache hit");
 #endif
-            return {std::move(saved), {}, false};
+            return {true, false, {}};
         }
     }
     auto response = Api("GET", path);
-    auto result = Parse(response.body);
-    if (response.error_code == 0 && response.status == 200 && result) {
-        // 写入失败记录日志，查询仍返回有效数据。
-        Write(cache, response.body);
-        return {std::move(result), {}, true};
+    if (response.error_code == 0 && response.status == 200) {
+        if (accept(response.body)) {
+            Write(cache, response.body);
+            return {true, true, {}};
+        }
+        return {false, true, {}};
     }
     auto failure = ApiError(response);
-    auto saved = Parse(Read(cache));
-    if (saved)
+    auto saved = Read(cache);
+    if (!saved.empty() && accept(saved)) {
         failure += LangString_WEB_NOVEL_OFFLINE_CACHE;
-    return {std::move(saved), std::move(failure), false};
+        return {true, false, std::move(failure)};
+    }
+    return {false, false, std::move(failure)};
 }
 std::string Service::Username() const {
     return Text(config.get(), "username");

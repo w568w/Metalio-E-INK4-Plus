@@ -3,6 +3,7 @@
 #include "novelia_site.h"
 #include "novalpie_site.h"
 #include "assets/lang_web_novel.h"
+#include "assets/lang_screen.h"
 #include "boards/common/board/board.h"
 #include "sysmgmt/power/policy/power_policy.h"
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
@@ -17,6 +18,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <new>
 #include <utility>
 
 namespace web_novel {
@@ -81,17 +83,23 @@ bool Worker::Start(std::function<void(unsigned, std::string)> on_sd_error, std::
                         service.cancelled = [job_epoch] { return job_epoch != worker.epoch.load(); };
                     else
                         service.cancelled = {};
-                    if (!work->needs_sd) {
-                        if (!work->cancellable || !service.cancelled())
-                            work->run(service);
-                    } else if (!work->cancellable || !service.cancelled()) {
-                        SdAccessTransaction sd;
-                        if (sd && service.Init()) {
+                    try {
+                        if (!work->needs_sd) {
                             if (!work->cancellable || !service.cancelled())
                                 work->run(service);
-                        } else if (work->cancellable && worker.on_sd_error) {
-                            worker.on_sd_error(job_epoch, sd ? service.error : LangString_WEB_NOVEL_SD_BUSY);
+                        } else if (!work->cancellable || !service.cancelled()) {
+                            SdAccessTransaction sd;
+                            if (sd && service.Init()) {
+                                if (!work->cancellable || !service.cancelled())
+                                    work->run(service);
+                            } else if (work->cancellable && worker.on_sd_error) {
+                                worker.on_sd_error(job_epoch, sd ? service.error : LangString_WEB_NOVEL_SD_BUSY);
+                            }
                         }
+                    } catch (const std::bad_alloc&) {
+                        ESP_LOGE("WebNovel", "worker out of memory");
+                        if (work->cancellable && worker.on_sd_error)
+                            worker.on_sd_error(job_epoch, LangString_COMMON_MEMORY_RETRY);
                     }
                 }
                 delete work;
