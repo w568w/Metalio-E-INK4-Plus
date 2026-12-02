@@ -344,6 +344,7 @@ void LoadToc(BootReading boot = {}) {
         const auto& book_title = data.title;
         auto reader_toc = std::make_shared<ReaderToc>();
         reader_toc->title = book_title.empty() ? book.title : book_title;
+        reader_toc->entries.reserve(items.size());
         for (const auto& item : items)
             reader_toc->entries.push_back({item.title, !item.volume});
         auto resolved = service.ReconcileProgress(book, data, !restoring);
@@ -358,9 +359,9 @@ void LoadToc(BootReading boot = {}) {
         const bool prefetch = service.Prefetch();
         Complete(generation, [items = std::move(items), reader_toc, error = std::move(data.error), book_title,
                               resolved = std::move(resolved), dirty, remote_id = std::move(data.remote), resume_source,
-                              boot, user, mode, proxy, prefetch] {
+                              boot, user, mode, proxy, prefetch]() mutable {
             ESP_LOGI("WebNovel", "directory loaded: count=%u resume=%s", (unsigned)items.size(), resume_source);
-            state.ui.chapters = items;
+            state.ui.chapters = std::move(items);
             state.ui.reader_toc = reader_toc;
             state.ui.view = View::Toc;
             state.ui.message = error;
