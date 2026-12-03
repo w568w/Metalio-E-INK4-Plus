@@ -117,6 +117,7 @@ protected:
     Json ProxyConfig(const cJSON* input);
     std::unique_ptr<proxy_transport::Dialer> MakeTrialDialer(const cJSON* input);
     Json ReadSnapshot(const std::string& cache_key);
+    std::string ReadSnapshotRaw(const std::string& cache_key);
     int NetworkStatus(bool wait_for_network = true) const;
     bool Write(const std::string& path, const std::string& text) const;
     bool Persist();

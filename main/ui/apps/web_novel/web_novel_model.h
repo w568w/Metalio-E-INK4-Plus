@@ -78,4 +78,50 @@ ProgressResolution ResolveProgress(const ProgressState& local, const std::string
                                    bool remote_fresh, const std::vector<Item>& chapters);
 std::string EscapeXml(const std::string& text);
 std::string Quote(const std::string& text);
+
+// 无递归、零 DOM 的流式 JSON 扫描器：用于大目录响应，避免 cJSON 为短键名耗尽内部 SRAM。
+struct JsonScanner {
+    const char* p = nullptr;
+    const char* end = nullptr;
+
+    explicit JsonScanner(const std::string& text) : p(text.data()), end(text.data() + text.size()) {}
+    void SkipWs();
+    bool Consume(char ch);
+    bool ReadString(std::string* out);
+    bool ReadStringOrSkip(std::string& out);
+    bool ReadScalar(std::string& out);
+    bool SkipValue();
+
+    template <typename F>
+    bool EachField(F&& on_field) {
+        if (!Consume('{'))
+            return false;
+        if (Consume('}'))
+            return true;
+        std::string key;
+        for (;;) {
+            if (!ReadString(&key) || !Consume(':') || !on_field(key))
+                return false;
+            if (Consume('}'))
+                return true;
+            if (!Consume(','))
+                return false;
+        }
+    }
+    template <typename F>
+    bool EachElement(F&& on_elem) {
+        if (!Consume('['))
+            return false;
+        if (Consume(']'))
+            return true;
+        for (;;) {
+            if (!on_elem())
+                return false;
+            if (Consume(']'))
+                return true;
+            if (!Consume(','))
+                return false;
+        }
+    }
+};
 } // namespace web_novel
