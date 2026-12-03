@@ -282,8 +282,11 @@ bool Service::Logout() {
         Set(cfg, "refresh_token", "");
     });
 }
+std::string Service::ReadSnapshotRaw(const std::string& cache_key) {
+    return Read(AccountRoot() + "/snapshots/" + sd_file::Key(cache_key) + ".json");
+}
 Json Service::ReadSnapshot(const std::string& cache_key) {
-    return Parse(Read(AccountRoot() + "/snapshots/" + sd_file::Key(cache_key) + ".json"));
+    return Parse(ReadSnapshotRaw(cache_key));
 }
 Fetched Service::Fetch(const std::string& path, const std::string& cache_key, FetchPolicy policy) {
     Json result{nullptr, cJSON_Delete};

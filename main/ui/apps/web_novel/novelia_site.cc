@@ -237,12 +237,99 @@ CatalogPage NoveliaService::LoadNovels(const std::string& folder, int page, int 
     const bool next = pages ? page + 1 < pages : items.size() == static_cast<size_t>(page_size);
     return {std::move(items), pages, next, std::move(data.error)};
 }
+// 流式解析 /novel/{provider}/{id}，提取标题、lastReadChapterId 与 toc，避免 cJSON 耗尽内部 SRAM。
+bool ParseNoveliaDirectory(const std::string& json, Directory& out) {
+    JsonScanner sc(json);
+    bool has_toc = false;
+    std::string title_zh, title_jp;
+    const bool ok = sc.EachField([&](const std::string& key) {
+        if (key == "titleZh")
+            return sc.ReadStringOrSkip(title_zh);
+        if (key == "titleJp")
+            return sc.ReadStringOrSkip(title_jp);
+        if (key == "lastReadChapterId")
+            return sc.ReadStringOrSkip(out.remote);
+        if (key != "toc")
+            return sc.SkipValue();
+        has_toc = true;
+        return sc.EachElement([&] {
+            sc.SkipWs();
+            if (sc.p >= sc.end || *sc.p != '{')
+                return sc.SkipValue();
+            std::string id, zh, jp;
+            if (!sc.EachField([&](const std::string& field) {
+                    if (field == "chapterId") {
+                        sc.SkipWs();
+                        if (sc.p < sc.end && *sc.p == '"')
+                            return sc.ReadString(&id);
+                        std::string raw;
+                        if (!sc.ReadScalar(raw))
+                            return false;
+                        if (!raw.empty() && (raw[0] == '-' || (raw[0] >= '0' && raw[0] <= '9')))
+                            id = std::move(raw);
+                        return true;
+                    }
+                    if (field == "titleZh")
+                        return sc.ReadStringOrSkip(zh);
+                    if (field == "titleJp")
+                        return sc.ReadStringOrSkip(jp);
+                    return sc.SkipValue();
+                }))
+                return false;
+            auto title = !zh.empty() ? std::move(zh) : std::move(jp);
+            const bool volume = id.empty();
+            out.items.push_back({std::move(id), std::move(title), volume});
+            return true;
+        });
+    });
+    if (!ok || !has_toc)
+        return false;
+    out.title = !title_zh.empty() ? std::move(title_zh) : std::move(title_jp);
+    return true;
+}
+
+std::string ParseNoveliaAuthors(const std::string& json) {
+    JsonScanner sc(json);
+    std::string authors;
+    sc.EachField([&](const std::string& key) {
+        if (key != "authors")
+            return sc.SkipValue();
+        sc.EachElement([&] {
+            sc.SkipWs();
+            if (sc.p >= sc.end || *sc.p != '{')
+                return sc.SkipValue();
+            std::string name;
+            if (!sc.EachField([&](const std::string& field) {
+                    return field == "name" ? sc.ReadStringOrSkip(name) : sc.SkipValue();
+                }))
+                return false;
+            if (!name.empty()) {
+                if (!authors.empty())
+                    authors += "、";
+                authors += name;
+            }
+            return true;
+        });
+        return false; // 已找到 authors，提前停止扫描，避免跳过后面的长 toc 数组。
+    });
+    return authors;
+}
+
 Directory NoveliaService::LoadDirectory(const Item& book, FetchPolicy policy) {
     const auto [provider, novel_id] = SplitNovelId(book.id);
-    auto data = Fetch("/novel/" + Quote(provider) + "/" + Quote(novel_id), book.id, policy);
-    auto items = NoveliaToc(data.json.get(), data.json ? &data.error : nullptr);
-    return {std::move(items), NoveliaTitle(data.json.get()), Text(data.json.get(), "lastReadChapterId"),
-            std::move(data.error), data.fresh};
+    Directory result;
+    auto fetched = FetchRaw("/novel/" + Quote(provider) + "/" + Quote(novel_id), book.id, policy,
+                            [&](const std::string& raw) {
+                                result.items.clear();
+                                result.title.clear();
+                                result.remote.clear();
+                                return ParseNoveliaDirectory(raw, result);
+                            });
+    result.error = std::move(fetched.error);
+    result.remote_fresh = fetched.fresh;
+    if (!fetched.ok && result.error.empty())
+        result.error = LangString_WEB_NOVEL_TOC_INVALID;
+    return result;
 }
 PushStatus NoveliaService::PushRemoteProgress(const Item& novel, const std::string& chapter_id, bool wait_for_network) {
     const auto [provider, novel_id] = SplitNovelId(novel.id);
@@ -313,17 +400,6 @@ bool NoveliaService::WriteChapterBody(const Item& novel, const Item& chapter, co
     return true;
 }
 std::string NoveliaService::NovelAuthors(const Item& novel) {
-    auto detail = ReadSnapshot(novel.id);
-    std::string authors;
-    const cJSON* author;
-    cJSON_ArrayForEach(author, cJSON_GetObjectItemCaseSensitive(detail.get(), "authors")) {
-        auto name = Text(author, "name");
-        if (!name.empty()) {
-            if (!authors.empty())
-                authors += "、";
-            authors += name;
-        }
-    }
-    return authors;
+    return ParseNoveliaAuthors(ReadSnapshotRaw(novel.id));
 }
 } // namespace web_novel

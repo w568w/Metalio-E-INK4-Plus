@@ -569,6 +569,30 @@ int main(int argc, char** argv) {
     assert(nrec.decision == web_novel::ProgressDecision::UseRemote && nrec.chapter == next_chapter.id);
     assert(service.LoadProgress(book) == (web_novel::ProgressState{next_chapter.id, next_chapter.id, false}));
 
+    // Novelia 长篇目录与作者流式解析（无 cJSON DOM）。
+    {
+        service.network_ready = [] { return true; };
+        http_status = 200;
+        std::string big = R"({"titleJp":"JP","titleZh":"长篇测试","lastReadChapterId":"2500","authors":[{"name":"作者甲"},{"name":"作者乙"}],"toc":[{"titleJp":"第一卷"},)";
+        for (int i = 1; i <= 2500; ++i) {
+            if (i > 1)
+                big.push_back(',');
+            big += R"({"chapterId":")" + std::to_string(i) + R"(","titleJp":"JP)" + std::to_string(i) +
+                   R"(","titleZh":"第)" + std::to_string(i) + R"(章","createAt":1700000000})";
+        }
+        big += "]}";
+        chapter_body = std::move(big);
+        const auto ndir = service.LoadDirectory(book);
+        assert(ndir.error.empty() && ndir.remote_fresh && ndir.title == "长篇测试" && ndir.remote == "2500");
+        assert(ndir.items.size() == 2501 && ndir.items[0].volume && ndir.items[0].title == "第一卷");
+        assert(!ndir.items[1].volume && ndir.items[1].id == "1" && ndir.items[1].title == "第1章");
+        assert(ndir.items.back().id == "2500" && ndir.items.back().title == "第2500章");
+        assert(service.NovelAuthors(book) == "作者甲、作者乙");
+        chapter_body = R"({"titleZh":"坏目录","toc":null})";
+        const auto nbad = service.LoadDirectory(book);
+        assert(nbad.items.empty() && nbad.error == LangString_WEB_NOVEL_TOC_INVALID);
+    }
+
     // 兼容旧版：共享代理文件不存在时，从 Novelia 旧配置回退读取代理字段。
     assert(std::remove(web_novel::Service::SharedProxyPath().c_str()) == 0);
     assert(service.Save(service.Root() + "/config.json",
