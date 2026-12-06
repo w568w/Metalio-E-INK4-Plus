@@ -102,8 +102,13 @@ void Repaint() {
 }
 // 仅由 UI 任务调用；worker / 手机请求回调使用不访问 UI 状态的 TrySubmit。
 void Submit(Job action, bool needs_sd = true, bool cancellable = true) {
-    if (state.worker.Running() &&
-        !state.worker.TrySubmit(std::move(action), state.worker.ActiveSite(), needs_sd, cancellable)) {
+    if (!state.worker.Running()) {
+        state.ui.busy = false;
+        state.ui.message = LangString_WEB_NOVEL_WORKER_FAILED;
+        Repaint();
+        return;
+    }
+    if (!state.worker.TrySubmit(std::move(action), state.worker.ActiveSite(), needs_sd, cancellable)) {
         state.ui.busy = false;
         state.ui.message = LangString_WEB_NOVEL_QUEUE_FULL;
         Repaint();
@@ -557,6 +562,7 @@ void Login() {
     Repaint();
     const unsigned generation = state.worker.BumpEpoch();
     const auto active_site = state.worker.ActiveSite();
+    state.portal_deadline = esp_timer_get_time() + kPortalLifetimeUs;
     Submit([generation, active_site](Service& service) {
         if (!service.Ready()) {
             auto error = service.error;
@@ -848,10 +854,9 @@ void Render() {
     web_novel::ui::Render(state.content, data, actions);
 }
 void Initialize() {
-    if (state.initialized)
-        return;
-    state.initialized = true;
     state.paint.paint = Render;
+    if (state.worker.Running())
+        return;
     std::string error;
     if (!state.worker.Start(
             [](unsigned generation, std::string message) {
@@ -864,6 +869,8 @@ void Initialize() {
 lv_obj_t* CreateForSite(SiteIndex site_index, bool restoring = false) {
     const bool first = !state.initialized;
     Initialize();
+    if (state.worker.Running())
+        state.initialized = true;
     const auto& info = state.worker.SiteInfo(site_index);
     if (state.worker.ActiveSite() != site_index) {
         state.worker.BumpEpoch();
