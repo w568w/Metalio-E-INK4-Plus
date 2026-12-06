@@ -13,6 +13,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 
 #include <array>
@@ -35,7 +36,6 @@ struct WorkerState {
     std::atomic<SiteIndex> site{SiteIndex::Novelia}; // HTTP 配置页也可以向当前站点提交任务。
     QueueHandle_t jobs = nullptr;                    // worker 随固件存活，无工作时阻塞于队列。
     std::atomic<unsigned> epoch{0};
-    bool started = false;
     std::function<void(unsigned, std::string)> on_sd_error;
     std::array<std::unique_ptr<Service>, static_cast<size_t>(SiteIndex::Count)> services;
     std::array<SiteMeta, static_cast<size_t>(SiteIndex::Count)> metas{};
@@ -62,9 +62,8 @@ void InitSiteMetas() {
 
 bool Worker::Start(std::function<void(unsigned, std::string)> on_sd_error, std::string& out_error) {
     InitSiteMetas();
-    if (worker.started)
-        return worker.jobs != nullptr;
-    worker.started = true;
+    if (worker.jobs)
+        return true;
     worker.on_sd_error = std::move(on_sd_error);
     worker.jobs = xQueueCreate(8, sizeof(Work*));
     if (!worker.jobs) {
@@ -106,7 +105,7 @@ bool Worker::Start(std::function<void(unsigned, std::string)> on_sd_error, std::
             }
             vTaskDelete(nullptr);
         },
-        "web_novel", 16384, nullptr, 2, nullptr, tskNO_AFFINITY, 0);
+        "web_novel", 16384, nullptr, 2, nullptr, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (created != pdPASS) {
         vQueueDelete(worker.jobs);
         worker.jobs = nullptr;
