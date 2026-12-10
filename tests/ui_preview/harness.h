@@ -2,6 +2,7 @@
 #include "config.h"
 #include "fontpack_lvgl.h"
 #include "ui/common/drawing/font/ui_fonts.h"
+#include "ui/common/runtime/modal.h"
 #include <lvgl.h>
 #include <cassert>
 #include <cstdio>
@@ -20,6 +21,8 @@ struct ScreenScrollbarRangeStyle;
 void ScreenScrollbarDrawRange(lv_event_t*, int64_t, int64_t, int, const ScreenScrollbarRangeStyle&) {}
 void ScreenConfigurePagedViewport(lv_obj_t*, bool, lv_event_cb_t, lv_obj_t*, lv_obj_t*) {}
 void ScreenHandlePagedGesture(lv_event_t*, bool (*)(void*, int), void*) {}
+void UiModal::Bind(lv_obj_t*, void (*)(void*), void*, UiModalPolicy, void (*)(void*)) {}
+UiModal::~UiModal() {}
 const lv_font_t* UiFont(UiFontRole role) {
     switch (role) {
         case UiFontRole::Title:

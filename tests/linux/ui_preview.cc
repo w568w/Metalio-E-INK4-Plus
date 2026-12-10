@@ -139,7 +139,8 @@ int main(int argc, char** argv)
         assert(turned == 1);
         Swipe(pointer, view->terminal, false);
         assert(turned == 0);
-        assert(lv_obj_get_child_count(view->keyboard) > 30);
+        auto* kb_keys = lv_obj_get_child_count(view->keyboard) == 1 ? lv_obj_get_child(view->keyboard, 0) : view->keyboard;
+        assert(lv_obj_get_child_count(kb_keys) > 30);
         assert(lv_obj_get_style_border_width(view->input, LV_PART_MAIN) > 0);
         assert(lv_obj_get_style_opa(view->input, LV_PART_CURSOR) == LV_OPA_TRANSP);
         assert(lv_textarea_get_placeholder_text(view->input) == nullptr || lv_textarea_get_placeholder_text(view->input)[0] == 0);
