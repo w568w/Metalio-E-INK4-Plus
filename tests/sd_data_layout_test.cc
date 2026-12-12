@@ -1,11 +1,18 @@
+#include "boards/common/storage/sd_access.h"
 #include "file_write.h"
 #include "sd_data_layout.h"
+#include "sd_file_commit.h"
 #include "sd_paths.h"
 #include "sd_file.h"
 #include <cassert>
 #include <fstream>
 #include <string>
 
+SdAccessTransaction::SdAccessTransaction() : admitted_(true) {}
+SdAccessTransaction::~SdAccessTransaction() {}
+SdCommitResult SdCommitFile(const std::string& temp, const std::string& dest, bool, const std::string&, StorageError*) {
+    return std::rename(temp.c_str(), dest.c_str()) == 0 ? SdCommitResult::Ok : SdCommitResult::IoError;
+}
 bool WriteFileAtomic(const char* path, const uint8_t* data, size_t len, StorageError*) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     return out.good() && out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(len)).good();
@@ -33,6 +40,10 @@ int main() {
     const auto relative = external.substr(std::string(SD_MOUNT_POINT).size() + 1);
     const auto key = sd_file::Key(relative);
     assert(external_pos == SD_PATH_BOOK_STATE "/external/" + key.substr(0, 1) + "/" + key + ".pos");
+    bool matched_fingerprint = true;
+    assert(SdDataPrepareBookRecord(external.c_str(), 123, true, true, matched_fingerprint));
+    assert(!matched_fingerprint);
+    assert(!SdDataPrepareBookRecord(SD_MOUNT_POINT "/Download/user.epub", 123, true, true, matched_fingerprint));
     assert(mkdir(SD_PATH_BOOKS "/sub", 0755) == 0);
     const std::string moved = SD_PATH_BOOKS "/sub/local.epub";
     { std::ofstream file(moved); file << "book"; }
