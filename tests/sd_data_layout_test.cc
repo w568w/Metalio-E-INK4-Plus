@@ -1,9 +1,15 @@
+#include "file_write.h"
 #include "sd_data_layout.h"
 #include "sd_paths.h"
 #include "sd_file.h"
 #include <cassert>
 #include <fstream>
 #include <string>
+
+bool WriteFileAtomic(const char* path, const uint8_t* data, size_t len, StorageError*) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    return out.good() && out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(len)).good();
+}
 
 int main() {
     assert(SdEnsureAppLayout());
@@ -27,21 +33,27 @@ int main() {
     const auto relative = external.substr(std::string(SD_MOUNT_POINT).size() + 1);
     const auto key = sd_file::Key(relative);
     assert(external_pos == SD_PATH_BOOK_STATE "/external/" + key.substr(0, 1) + "/" + key + ".pos");
-    const std::string moved = SD_PATH_BOOKS "/moved.epub";
+    assert(mkdir(SD_PATH_BOOKS "/sub", 0755) == 0);
+    const std::string moved = SD_PATH_BOOKS "/sub/local.epub";
     { std::ofstream file(moved); file << "book"; }
     { std::ofstream file(moved + ".pos"); file << "old target"; }
+    // v2.0.90 禁止覆盖目标已有阅读记录或恢复备份，且仅在同名移动时迁移阅读记录。
+    assert(!SdDataRelocate(local.c_str(), moved.c_str()));
+    std::remove((moved + ".pos").c_str());
     { std::ofstream file(moved + ".pos.previous"); file << "stale backup"; }
+    assert(!SdDataRelocate(local.c_str(), moved.c_str()));
+    std::remove((moved + ".pos.previous").c_str());
     assert(SdDataRelocate(local.c_str(), moved.c_str()));
-    { std::ifstream file(moved + ".pos"); std::string text; std::getline(file, text);
+    const auto moved_pos = SdDataBookPath(moved.c_str(), ".pos");
+    { std::ifstream file(moved_pos); std::string text; std::getline(file, text);
       assert(text == "existing progress"); }
     assert(access((local + ".pos").c_str(), F_OK) != 0);
-    assert(access((moved + ".pos.previous").c_str(), F_OK) != 0);
-    const std::string recovered = SD_PATH_BOOKS "/recovered.epub";
+    assert(mkdir(SD_PATH_BOOKS "/sub2", 0755) == 0);
+    const std::string recovered = SD_PATH_BOOKS "/sub2/local.epub";
     { std::ofstream file(recovered); file << "book"; }
-    { std::ofstream file(recovered + ".pos.previous"); file << "interrupted replacement"; }
     assert(SdDataRelocate(moved.c_str(), recovered.c_str()));
-    { std::ifstream file(recovered + ".pos"); std::string text; std::getline(file, text);
+    { std::ifstream file(SdDataBookPath(recovered.c_str(), ".pos")); std::string text; std::getline(file, text);
       assert(text == "existing progress"); }
-    assert(access((recovered + ".pos.previous").c_str(), F_OK) != 0);
+    assert(access(moved_pos.c_str(), F_OK) != 0);
 
 }
