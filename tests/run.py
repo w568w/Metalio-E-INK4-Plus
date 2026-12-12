@@ -49,11 +49,13 @@ with tempfile.TemporaryDirectory() as directory:
     else:
         run(sys.executable, '-m', 'unittest', tests / 'flash_app_test.py')
 
-preview = repo / 'build/ui-preview'
-run('cmake', '-S', repo / 'tools/ebook/emulator', '-B', preview, '-DAPP_UI_PREVIEW=ON')
-run('cmake', '--build', preview, '--target', 'web_novel_preview', 'linux_preview', '-j', '4')
-run(preview / 'bin/linux_preview', repo / 'main/assets/fonts/font.fontpack', preview / 'linux-screens')
-run(preview / 'bin/web_novel_preview', repo / 'main/assets/fonts/font.fontpack', preview / 'web-novel-screens')
+emulator = repo / 'tools/ebook/emulator'
+if emulator.exists():
+    preview = repo / 'build/ui-preview'
+    run('cmake', '-S', emulator, '-B', preview, '-DAPP_UI_PREVIEW=ON')
+    run('cmake', '--build', preview, '--target', 'web_novel_preview', 'linux_preview', '-j', '4')
+    run(preview / 'bin/linux_preview', repo / 'main/assets/fonts/font.fontpack', preview / 'linux-screens')
+    run(preview / 'bin/web_novel_preview', repo / 'main/assets/fonts/font.fontpack', preview / 'web-novel-screens')
 
 host = repo / 'build/proxy-tests-http'
 host.mkdir(parents=True, exist_ok=True)

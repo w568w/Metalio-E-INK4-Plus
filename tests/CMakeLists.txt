@@ -16,7 +16,7 @@ set(MAIN "${REPO}/main")
 set(WEB_NOVEL "${MAIN}/ui/apps/web_novel")
 set(STORAGE "${MAIN}/infra/storage")
 set(PROXY "${REPO}/components/proxy_transport")
-set(ESP_COMPAT "${REPO}/tools/ebook/emulator/src/esp_compat")
+set(ESP_COMPAT "${CMAKE_CURRENT_SOURCE_DIR}/esp_compat")
 set(WARNINGS -Wall -Wextra -Werror -Wno-missing-field-initializers)
 set(SD_DEFINES SD_MOUNT_POINT="${TEST_SD_ROOT}" SD_APP_ROOT="${TEST_SD_ROOT}/metalio/e-ink")
 
@@ -79,7 +79,7 @@ add_executable(files_test web_novel/files_test.cc
     "${WEB_NOVEL}/novalpie_site.cc"
     "${WEB_NOVEL}/web_novel_download.cc" "${WEB_NOVEL}/web_novel_cache.cc"
     "${MAIN}/business/reader/html_content.cc")
-target_include_directories(files_test PRIVATE "${REPO}/tools/ebook/emulator/lvgl" "${CMAKE_CURRENT_SOURCE_DIR}/ui_preview/stubs")
+target_include_directories(files_test PRIVATE "${REPO}/managed_components/lvgl__lvgl" "${CMAKE_CURRENT_SOURCE_DIR}/ui_preview/stubs")
 target_compile_definitions(files_test PRIVATE LV_CONF_SKIP=1)
 target_compile_options(files_test PRIVATE ${WARNINGS} -ffunction-sections -fdata-sections)
 target_link_libraries(files_test PRIVATE web_novel_test_core)
@@ -102,7 +102,7 @@ target_include_directories(sd_data_layout_test PRIVATE
     "${STORAGE}" "${MAIN}" "${ESP_COMPAT}" "${CMAKE_CURRENT_SOURCE_DIR}/storage_stubs")
 target_compile_definitions(sd_data_layout_test PRIVATE ${SD_DEFINES})
 target_compile_options(sd_data_layout_test PRIVATE
-    ${WARNINGS} -Wno-unused-variable -Wno-unused-parameter -ffunction-sections -fdata-sections)
+    ${WARNINGS} -Wno-unused-variable -Wno-unused-parameter -Wno-ignored-attributes -ffunction-sections -fdata-sections)
 target_link_libraries(sd_data_layout_test PRIVATE host_env)
 target_link_options(sd_data_layout_test PRIVATE -Wl,--gc-sections)
 
@@ -111,7 +111,7 @@ add_executable(reader_toc_test reader_toc_test.cc
     "${MAIN}/business/reader/txt_chapter.cc" "${MAIN}/business/reader/text_encoding.cc")
 target_compile_options(reader_toc_test PRIVATE ${WARNINGS} -UNDEBUG)
 target_compile_definitions(reader_toc_test PRIVATE LV_CONF_SKIP=1)
-target_include_directories(reader_toc_test PRIVATE "${MAIN}" "${ESP_COMPAT}" "${REPO}/tools/ebook/emulator/lvgl" "${CMAKE_CURRENT_SOURCE_DIR}/ui_preview/stubs")
+target_include_directories(reader_toc_test PRIVATE "${MAIN}" "${ESP_COMPAT}" "${REPO}/managed_components/lvgl__lvgl" "${CMAKE_CURRENT_SOURCE_DIR}/ui_preview/stubs")
 
 # Linux 内核与控制台；镜像由统一测试入口传入。
 set(LINUX_APP "${MAIN}/ui/apps/linux")
