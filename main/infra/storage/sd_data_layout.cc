@@ -552,9 +552,13 @@ bool SdDataPrepareBookRecord(const char* book, uint64_t size, bool import_progre
     matched_fingerprint = false;
     SdAccessTransaction access;
     std::lock_guard<std::mutex> lock(s_book_records);
-    std::string relative;
-    if (!access || !SdDataRelative(book, SD_PATH_BOOKS, relative)) {
+    if (!access) {
         return false;
+    }
+    std::string relative;
+    if (!SdDataRelative(book, SD_PATH_BOOKS, relative)) {
+        // 应用数据目录内的外部书籍沿用独立 external 命名空间，不建立本地书库元数据记录。
+        return SdDataRelative(book, SD_APP_ROOT, relative);
     }
     const auto key = SdDataKey(relative);
     const auto directory = SdDataRecordDirectory(relative, key);
