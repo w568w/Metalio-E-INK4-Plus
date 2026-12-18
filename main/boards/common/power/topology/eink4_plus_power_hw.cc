@@ -120,6 +120,19 @@ static void ReviveUsjAfterSdRestore(void) {
     #endif
 }
 
+/**
+ * @brief 待机停放 SD 时关闭 USJ PHY 焊盘，避免浅睡定时唤醒（如每分钟时钟局刷）反复触发主机 USB 重连/断开。
+ * @note 退出待机或休眠中止时由 power_hw_sd_restore() -> ReviveUsjAfterSdRestore() 统一恢复。
+ */
+static void ParkUsjForStandby(void) {
+    #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED
+    fflush(stdout);
+    if (usb_serial_jtag_ll_module_is_enabled()) {
+        usb_serial_jtag_ll_phy_enable_pad(false);
+    }
+    #endif
+}
+
 esp_err_t power_hw_sd_park(void) {
     SdAccessTransition transition;
     if (!transition) {
@@ -136,6 +149,7 @@ esp_err_t power_hw_sd_park(void) {
     }
     SdmmcStorage_LatchForSleep();
     s_sd_parked = true;
+    ParkUsjForStandby();
     return ESP_OK;
 }
 
