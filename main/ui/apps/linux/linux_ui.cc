@@ -158,7 +158,7 @@ std::unique_ptr<TerminalView> Terminal(lv_obj_t* parent, const Actions& actions)
     auto view = std::make_unique<TerminalView>();
     Base(*view, parent, actions, true);
     // 键盘和输入行锚定页底，终端高度由剩余空间计算；日志增长不参与布局。
-    view->keyboard = ScreenKeyboardCreate(view->root, Keyboard, view.get());
+    view->keyboard = ScreenKeyboardCreate(view->root, nullptr, Keyboard, view.get(), true);
     lv_obj_add_flag(view->keyboard, LV_OBJ_FLAG_IGNORE_LAYOUT);
     lv_obj_align(view->keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
     ScreenKeyboardReset(view->keyboard);
