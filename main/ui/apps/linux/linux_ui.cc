@@ -7,6 +7,7 @@
 #include "ui/apps/settings/settings_common.h"
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/drawing/ui_scale.h"
+#include "ui/common/drawing/ui_theme.h"
 #include <algorithm>
 #include <cassert>
 #include <utility>
@@ -67,7 +68,7 @@ void Link(lv_obj_t* parent, const char* text, std::function<void()> action)
     auto* label = Text(link, text);
     lv_obj_set_style_border_side(label, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_style_border_width(label, UiSx(1), 0);
-    lv_obj_set_style_border_color(label, lv_color_black(), 0);
+    lv_obj_set_style_border_color(label, UiColorForeground(), 0);
     lv_obj_center(label);
     Click(link, std::move(action));
 }
@@ -168,10 +169,11 @@ std::unique_ptr<TerminalView> Terminal(lv_obj_t* parent, const Actions& actions)
     lv_textarea_set_one_line(view->input, true);
     lv_textarea_set_max_length(view->input, linux_vm::kInputBytes);
     lv_textarea_set_text(view->input, "");
-    lv_obj_set_style_bg_color(view->input, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(view->input, UiColorBackground(), 0);
     lv_obj_set_style_bg_opa(view->input, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(view->input, UiColorForeground(), 0);
     lv_obj_set_style_border_width(view->input, UiSx(2), 0);
-    lv_obj_set_style_border_color(view->input, lv_color_black(), 0);
+    lv_obj_set_style_border_color(view->input, UiColorForeground(), 0);
     lv_obj_set_style_radius(view->input, UiSx(8), 0);
     lv_obj_set_style_pad_hor(view->input, UiSx(12), 0);
     lv_obj_set_style_pad_ver(view->input, UiSy(8), 0);
@@ -245,17 +247,17 @@ void ListView::Items(const std::vector<std::string>& names, int page, int pages,
         lv_obj_remove_event_cb(button, ScreenFitButtonLabelOnSize);
         lv_obj_set_user_data(button, this);
         auto* label = lv_obj_get_child(button, 0);
-        lv_obj_set_style_bg_color(button, lv_color_black(), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_color(button, UiColorForeground(), LV_STATE_PRESSED);
         lv_obj_update_layout(button);
         lv_obj_set_width(label, lv_obj_get_content_width(button));
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
         lv_obj_set_style_text_font(label, font, 0);
         ScreenSetFilenameMiddle(label, names[i].c_str(), ellipsis);
         ScreenStyleSelectable(button, label, names[i] == selected);
-        // 让文字继承按钮状态色；固定的局部颜色会遮住按下态白字。
+        // 让文字继承按钮状态色；固定的局部颜色会遮住按下态反色字。
         lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, LV_PART_MAIN);
-        lv_obj_set_style_text_color(button, names[i] == selected ? lv_color_white() : lv_color_black(), 0);
-        lv_obj_set_style_text_color(button, lv_color_white(), LV_STATE_PRESSED);
+        lv_obj_set_style_text_color(button, names[i] == selected ? UiColorBackground() : UiColorForeground(), 0);
+        lv_obj_set_style_text_color(button, UiColorBackground(), LV_STATE_PRESSED);
         lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
         if (busy) lv_obj_add_state(button, LV_STATE_DISABLED);
     }
