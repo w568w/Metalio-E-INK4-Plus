@@ -3,6 +3,7 @@
 #include "linux_ui.h"
 #include "assets/lang_linux.h"
 #include "ui/common/drawing/font/ui_fonts.h"
+#include "ui/common/drawing/ui_theme.h"
 #include "ui/common/widgets/screen_common.h"
 #include "ui/common/runtime/screen_common_nav.h"
 #include "sysmgmt/power/standby_presentation.h"
@@ -238,8 +239,8 @@ void LinuxScreen::SetStandby(bool paused)
 lv_obj_t* LinuxScreen::Create()
 {
     auto* screen = lv_obj_create(nullptr);
-    lv_obj_set_style_bg_color(screen, lv_color_white(), 0);
-    lv_obj_set_style_text_color(screen, lv_color_black(), 0);
+    lv_obj_set_style_bg_color(screen, UiColorBackground(), 0);
+    lv_obj_set_style_text_color(screen, UiColorForeground(), 0);
     lv_obj_set_style_text_font(screen, UiFont(), 0);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
     ScreenSetIsHome(false);

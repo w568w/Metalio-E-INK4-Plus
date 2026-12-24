@@ -5,6 +5,7 @@
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/widgets/ui_qrcode.h"
 #include "ui/common/drawing/ui_scale.h"
+#include "ui/common/drawing/ui_theme.h"
 #include "ui/common/widgets/screen_text.h"
 #include "font_awesome.h"
 
@@ -82,7 +83,7 @@ lv_obj_t* Link(lv_obj_t* parent, const std::string& text, Action action, bool en
     auto* label = Text(object, text);
     lv_obj_set_style_border_side(label, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_style_border_width(label, UiSx(1), 0);
-    lv_obj_set_style_border_color(label, lv_color_black(), 0);
+    lv_obj_set_style_border_color(label, UiColorForeground(), 0);
     lv_obj_set_style_pad_bottom(label, UiSy(2), 0);
     lv_obj_center(label);
     Click(object, std::move(action));
@@ -161,9 +162,9 @@ void ContinueReading(lv_obj_t* content, const Page& page, const Actions& actions
     lv_obj_set_width(card, 0);
     lv_obj_set_flex_grow(card, 1);
     lv_obj_set_height(card, LV_PCT(100));
-    lv_obj_set_style_bg_color(card, lv_color_black(), 0);
+    lv_obj_set_style_bg_color(card, UiColorForeground(), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_text_color(card, lv_color_white(), 0);
+    lv_obj_set_style_text_color(card, UiColorBackground(), 0);
     lv_obj_set_style_radius(card, UiSx(10), 0);
     lv_obj_set_style_pad_all(card, UiSx(12), 0);
     lv_obj_set_style_pad_row(card, UiSy(4), 0);
@@ -209,7 +210,7 @@ void ContinueReading(lv_obj_t* content, const Page& page, const Actions& actions
     if (page.sync_status == SyncStatus::Conflict) {
         lv_obj_set_style_border_side(caption, LV_BORDER_SIDE_BOTTOM, 0);
         lv_obj_set_style_border_width(caption, UiSx(1), 0);
-        lv_obj_set_style_border_color(caption, lv_color_black(), 0);
+        lv_obj_set_style_border_color(caption, UiColorForeground(), 0);
         lv_obj_set_style_pad_bottom(caption, UiSy(2), 0);
     }
     Click(sync, actions.sync);
@@ -241,7 +242,7 @@ void List(lv_obj_t* content, const Page& page, const Actions& actions) {
     lv_obj_set_style_pad_all(frame, UiSx(10), 0);
     lv_obj_set_style_pad_row(frame, 0, 0);
     lv_obj_set_style_border_width(frame, UiSx(2), 0);
-    lv_obj_set_style_border_color(frame, lv_color_black(), 0);
+    lv_obj_set_style_border_color(frame, UiColorForeground(), 0);
     lv_obj_set_style_radius(frame, UiSx(10), 0);
     auto* list = Column(frame);
     lv_obj_set_height(list, 0);
@@ -251,7 +252,7 @@ void List(lv_obj_t* content, const Page& page, const Actions& actions) {
         auto* toolbar = Row(frame, kScreenOptionH);
         lv_obj_set_style_border_side(toolbar, LV_BORDER_SIDE_TOP, 0);
         lv_obj_set_style_border_width(toolbar, UiSx(1), 0);
-        lv_obj_set_style_border_color(toolbar, lv_color_black(), 0);
+        lv_obj_set_style_border_color(toolbar, UiColorForeground(), 0);
         lv_obj_set_flex_align(toolbar, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         Link(toolbar, LangString_WEB_NOVEL_REFRESH, actions.refresh, !page.busy);
     }
@@ -278,7 +279,7 @@ void List(lv_obj_t* content, const Page& page, const Actions& actions) {
                 lv_obj_set_style_pad_row(row, UiSy(4), 0);
                 lv_obj_set_style_border_side(row, LV_BORDER_SIDE_BOTTOM, 0);
                 lv_obj_set_style_border_width(row, i + 1 < end ? 1 : 0, 0);
-                lv_obj_set_style_border_color(row, lv_color_black(), 0);
+                lv_obj_set_style_border_color(row, UiColorForeground(), 0);
                 auto* title = Text(row, item.title.empty() ? LangString_WEB_NOVEL_UNNAMED : item.title);
                 lv_obj_set_width(title, LV_PCT(100));
                 recent_labels.emplace_back(title, UiFont());
@@ -300,7 +301,7 @@ void List(lv_obj_t* content, const Page& page, const Actions& actions) {
             lv_obj_set_style_pad_hor(row, UiSx(8), 0);
             lv_obj_set_style_border_side(row, LV_BORDER_SIDE_BOTTOM, 0);
             lv_obj_set_style_border_width(row, i + 1 < end ? 1 : 0, 0);
-            lv_obj_set_style_border_color(row, lv_color_black(), 0);
+            lv_obj_set_style_border_color(row, UiColorForeground(), 0);
             if (page.view == View::Toc && !item.volume) {
                 auto* number = Text(row, std::to_string(++chapter_number));
                 lv_obj_set_width(number, UiSx(42));

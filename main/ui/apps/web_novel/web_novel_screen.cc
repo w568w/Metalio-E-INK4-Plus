@@ -15,6 +15,7 @@
 #include "ui/common/runtime/input/vk_key_handler.h"
 #include "sysmgmt/power/standby_presentation.h"
 #include "ui/common/drawing/font/ui_fonts.h"
+#include "ui/common/drawing/ui_theme.h"
 
 #include <esp_timer.h>
 #include <esp_log.h>
@@ -884,9 +885,9 @@ lv_obj_t* CreateForSite(SiteIndex site_index, bool restoring = false) {
     }
     auto* screen = lv_obj_create(nullptr);
     state.root = screen;
-    lv_obj_set_style_bg_color(screen, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(screen, UiColorBackground(), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
-    lv_obj_set_style_text_color(screen, lv_color_black(), 0);
+    lv_obj_set_style_text_color(screen, UiColorForeground(), 0);
     lv_obj_set_style_text_font(screen, UiFont(), 0);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
     ScreenSetIsHome(false);
