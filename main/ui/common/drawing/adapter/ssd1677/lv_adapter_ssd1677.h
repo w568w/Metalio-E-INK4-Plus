@@ -145,8 +145,8 @@ public:
     /** @brief 提交待机画面并冻结后续刷新，成功返回 true。 */
     bool ParkEpdForStandby();
 
-    /** @brief 待机期间周期刷新（如时钟跳分）：执行 UI 更新并提交刷新后重新冻结。 */
-    bool RefreshStandbyPeriodic(bool (*update_ui)());
+    /** @brief 待机期间提交一帧刷新并等待落墨后重新冻结；full_refresh 为 true 时全刷清残影。 */
+    bool RefreshStandbyFrame(bool full_refresh);
 
     /** @brief 恢复待机冻结的刷新，并请求重新显示当前界面。 */
     void WakeEpdFromStandby();

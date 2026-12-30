@@ -1,11 +1,13 @@
 #pragma once
+#include <cstdint>
+#include <optional>
 #include <lvgl.h>
 
 /** @brief 构建极简时钟待机页面。 */
 void StandbyClock_Build(lv_obj_t* root);
 
-/** @brief 检查当前分钟是否相对上次绘制发生变化。 */
-bool StandbyClock_NeedsRefresh();
+/** @brief 查询距离下次整分刷新的微秒数；0 表示当前分钟已变化，未启用或时间无效返回空。 */
+std::optional<uint64_t> StandbyClock_NextRefreshDelayUs();
 
 /**
  * @brief 立即刷新时间、日期、电量与缓存天气文本。

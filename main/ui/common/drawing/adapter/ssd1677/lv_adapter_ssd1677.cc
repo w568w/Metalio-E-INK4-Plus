@@ -2376,7 +2376,7 @@ bool LvAdapterSsd1677::ParkEpdForStandby() {
     return true;
 }
 
-bool LvAdapterSsd1677::RefreshStandbyPeriodic(bool (*update_ui)()) {
+bool LvAdapterSsd1677::RefreshStandbyFrame(bool full_refresh) {
     DisplayLockGuard lock(this);
     if (!lock) {
         return false;
@@ -2385,16 +2385,20 @@ bool LvAdapterSsd1677::RefreshStandbyPeriodic(bool (*update_ui)()) {
     if (ctx == nullptr || ctx->panel == nullptr) {
         return false;
     }
+    if (DrainRefreshIfNeeded(ctx) != ESP_OK) {
+        return false;
+    }
+    ctx->last_error = ESP_OK;
     ctx->freeze_updates = false;
-    const bool full_refresh = update_ui != nullptr && update_ui();
     if (full_refresh) {
         RequestNextFullRefresh();
     }
     if (auto* disp = lv_display_get_default()) {
         lv_refr_now(disp);
     }
+    const esp_err_t drain_err = DrainRefreshIfNeeded(ctx);
     ctx->freeze_updates = true;
-    return true;
+    return drain_err == ESP_OK && ctx->last_error == ESP_OK;
 }
 
 void LvAdapterSsd1677::PauseStandbyBackgroundWork() {

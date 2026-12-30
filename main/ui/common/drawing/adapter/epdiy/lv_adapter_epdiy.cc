@@ -1193,14 +1193,13 @@ bool LvAdapterEpdiy::ParkEpdForStandby() {
     return true;
 }
 
-bool LvAdapterEpdiy::RefreshStandbyPeriodic(bool (*update_ui)()) {
+bool LvAdapterEpdiy::RefreshStandbyFrame(bool full_refresh) {
     DisplayLockGuard lock(this);
     if (!lock) {
         return false;
     }
     s_defer_standby_commit.store(true, std::memory_order_relaxed);
     FreezeFlush(false);
-    const bool full_refresh = update_ui != nullptr && update_ui();
     if (auto* disp = lv_display_get_default()) {
         lv_refr_now(disp);
     }

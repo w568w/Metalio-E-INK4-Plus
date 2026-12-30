@@ -1,5 +1,6 @@
 #include "ui/apps/standby/standby_clock.h"
 
+#include <atomic>
 #include <cstdio>
 #include <ctime>
 #include <lvgl.h>
@@ -20,8 +21,8 @@ struct ClockUi {
     lv_obj_t* weather_lbl = nullptr;
 };
 
-bool s_alive = false;
-int s_last_minute = -1;
+std::atomic<bool> s_alive{false};
+std::atomic<int> s_last_minute{-1};
 ClockUi s_ui;
 
 bool ReadLocalTime(struct tm& out) {
@@ -71,6 +72,44 @@ lv_obj_t* CreateClockLabel(lv_obj_t* parent, const lv_font_t* font) {
     lv_obj_clear_flag(label, LV_OBJ_FLAG_CLICKABLE);
     return label;
 }
+bool RefreshClock() {
+    struct tm tm_info{};
+    const bool valid = ReadLocalTime(tm_info);
+    if (s_ui.time_lbl != nullptr) {
+        char time_buf[16];
+        if (valid) {
+            std::snprintf(time_buf, sizeof(time_buf), "%02d:%02d", tm_info.tm_hour, tm_info.tm_min);
+        } else {
+            std::snprintf(time_buf, sizeof(time_buf), "00:00");
+        }
+        lv_label_set_text(s_ui.time_lbl, time_buf);
+    }
+    if (s_ui.date_lbl != nullptr) {
+        if (valid) {
+            char date_part[32];
+            std::snprintf(date_part, sizeof(date_part), LangString_STANDBY_DATE_FMT, tm_info.tm_mon + 1,
+                          tm_info.tm_mday);
+            const char* wday = WeatherView_WeekdayShortName(tm_info.tm_wday);
+            char date_buf[64];
+            if (wday != nullptr && wday[0] != '\0') {
+                std::snprintf(date_buf, sizeof(date_buf), "%s · %s", date_part, wday);
+            } else {
+                std::snprintf(date_buf, sizeof(date_buf), "%s", date_part);
+            }
+            lv_label_set_text(s_ui.date_lbl, date_buf);
+        } else {
+            lv_label_set_text(s_ui.date_lbl, LangString_STANDBY_DATE_PLACEHOLDER);
+        }
+    }
+    UpdateBattery();
+    UpdateWeather();
+    if (!valid) {
+        return false;
+    }
+    const int minute = tm_info.tm_hour * 60 + tm_info.tm_min;
+    const int prev_minute = s_last_minute.exchange(minute, std::memory_order_acq_rel);
+    return prev_minute >= 0 && minute != prev_minute && (tm_info.tm_min == 0 || tm_info.tm_min == 30);
+}
 } // namespace
 
 void StandbyClock_Build(lv_obj_t* root) {
@@ -78,8 +117,7 @@ void StandbyClock_Build(lv_obj_t* root) {
         return;
     }
     s_ui = {};
-    s_last_minute = -1;
-    s_alive = true;
+    s_last_minute.store(-1, std::memory_order_relaxed);
 
     lv_obj_set_style_bg_color(root, UiColorBackground(), 0);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
@@ -115,65 +153,34 @@ void StandbyClock_Build(lv_obj_t* root) {
     s_ui.weather_lbl = CreateClockLabel(center, UiFont(UiFontRole::Body));
     lv_obj_add_flag(s_ui.weather_lbl, LV_OBJ_FLAG_HIDDEN);
 
-    StandbyClock_RefreshNow();
+    RefreshClock();
+    s_alive.store(true, std::memory_order_release);
 }
 
-bool StandbyClock_NeedsRefresh() {
-    if (!s_alive) {
-        return false;
+std::optional<uint64_t> StandbyClock_NextRefreshDelayUs() {
+    if (!s_alive.load(std::memory_order_acquire)) {
+        return std::nullopt;
     }
     struct tm tm_info{};
     if (!ReadLocalTime(tm_info)) {
-        return false;
+        return std::nullopt;
     }
-    return (tm_info.tm_hour * 60 + tm_info.tm_min) != s_last_minute;
+    if ((tm_info.tm_hour * 60 + tm_info.tm_min) != s_last_minute.load(std::memory_order_acquire)) {
+        return 0;
+    }
+    // 留出 150 ms 余量，确保唤醒后 localtime_r 已跨入下一分钟。
+    return static_cast<uint64_t>(60 - tm_info.tm_sec) * 1000000ULL + 150000ULL;
 }
 
 bool StandbyClock_RefreshNow() {
-    if (!s_alive) {
+    if (!s_alive.load(std::memory_order_acquire)) {
         return false;
     }
-    struct tm tm_info{};
-    const bool valid = ReadLocalTime(tm_info);
-    if (s_ui.time_lbl != nullptr) {
-        char time_buf[16];
-        if (valid) {
-            std::snprintf(time_buf, sizeof(time_buf), "%02d:%02d", tm_info.tm_hour, tm_info.tm_min);
-        } else {
-            std::snprintf(time_buf, sizeof(time_buf), "00:00");
-        }
-        lv_label_set_text(s_ui.time_lbl, time_buf);
-    }
-    if (s_ui.date_lbl != nullptr) {
-        if (valid) {
-            char date_part[32];
-            std::snprintf(date_part, sizeof(date_part), LangString_STANDBY_DATE_FMT, tm_info.tm_mon + 1,
-                          tm_info.tm_mday);
-            const char* wday = WeatherView_WeekdayShortName(tm_info.tm_wday);
-            char date_buf[64];
-            if (wday != nullptr && wday[0] != '\0') {
-                std::snprintf(date_buf, sizeof(date_buf), "%s · %s", date_part, wday);
-            } else {
-                std::snprintf(date_buf, sizeof(date_buf), "%s", date_part);
-            }
-            lv_label_set_text(s_ui.date_lbl, date_buf);
-        } else {
-            lv_label_set_text(s_ui.date_lbl, LangString_STANDBY_DATE_PLACEHOLDER);
-        }
-    }
-    UpdateBattery();
-    UpdateWeather();
-    if (!valid) {
-        return false;
-    }
-    const int minute = tm_info.tm_hour * 60 + tm_info.tm_min;
-    const bool changed = (s_last_minute >= 0 && minute != s_last_minute);
-    s_last_minute = minute;
-    return changed && (tm_info.tm_min == 0 || tm_info.tm_min == 30);
+    return RefreshClock();
 }
 
 void StandbyClock_Teardown() {
-    s_alive = false;
-    s_last_minute = -1;
+    s_alive.store(false, std::memory_order_release);
+    s_last_minute.store(-1, std::memory_order_release);
     s_ui = {};
 }

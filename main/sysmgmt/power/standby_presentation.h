@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 // 待机 Overlay：叠加在当前页面之上，不销毁底层页面。
 class StandbyPresentation {
@@ -41,11 +42,8 @@ public:
     /** @brief 待机 UI 就绪后推白定格画面，成功返回 true */
     static bool EnterEpdSleep();
 
-    /** @brief 当前待机页是否需要按分钟周期刷新（极简时钟模式） */
-    static bool NeedsPeriodicRefresh();
-
-    /** @brief 当前是否已跨分钟、待执行一次待机周期刷新 */
-    static bool HasPendingPeriodicRefresh();
+    /** @brief 查询距离下次待机周期刷新的微秒数；0 表示已到期，无周期刷新时返回空。 */
+    static std::optional<uint64_t> NextPeriodicRefreshDelayUs();
 
     /** @brief 在 LVGL 任务上下文执行一次待机周期刷新（局刷/定时全刷）并等待落墨 */
     static bool RefreshPeriodic();

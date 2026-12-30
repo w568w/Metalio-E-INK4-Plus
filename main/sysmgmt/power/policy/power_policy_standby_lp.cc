@@ -1,4 +1,3 @@
-#include <ctime>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_sleep.h>
@@ -174,16 +173,8 @@ static bool IsKeyWakeCause(esp_sleep_wakeup_cause_t cause) {
 static bool RunDelaySlice();
 
 static uint64_t AlignSliceForPeriodicRefresh(uint64_t slice) {
-    if (!StandbyPresentation::NeedsPeriodicRefresh()) {
-        return slice;
-    }
-    const time_t now = time(nullptr);
-    struct tm tm_info{};
-    if (localtime_r(&now, &tm_info) == nullptr || tm_info.tm_year < (2020 - 1900)) {
-        return slice;
-    }
-    const uint64_t to_next_min_us = static_cast<uint64_t>(60 - tm_info.tm_sec) * 1000000ULL + 150000ULL;
-    return to_next_min_us < slice ? to_next_min_us : slice;
+    const auto delay = StandbyPresentation::NextPeriodicRefreshDelayUs();
+    return (delay && *delay < slice) ? *delay : slice;
 }
 
 static bool RunStandbySlice() {
@@ -323,7 +314,8 @@ static bool RunStandbyLpMainLoop() {
         if (key_done) {
             return true;
         }
-        if (StandbyPresentation::HasPendingPeriodicRefresh()) {
+        const auto refresh_delay = StandbyPresentation::NextPeriodicRefreshDelayUs();
+        if (refresh_delay && *refresh_delay == 0) {
             if (PollStandbyPhysicalKeys()) {
                 return true;
             }

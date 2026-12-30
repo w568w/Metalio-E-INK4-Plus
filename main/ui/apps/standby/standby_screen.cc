@@ -9,7 +9,6 @@
 #include "ui/apps/assistant/assistant_screen.h"
 #include "ui/common/widgets/screen_frontlight.h"
 #include "ui/apps/standby/standby_screen.h"
-#include "ui/apps/linux/linux_screen.h"
 #include "ui/apps/standby/standby_classic.h"
 #include "ui/apps/standby/standby_clock.h"
 #include "sysmgmt/power/standby_wallpaper.h"
@@ -31,7 +30,7 @@ enum class StandbyVariant : uint8_t { None = 0, Classic = 1, Wallpaper = 2, Cloc
 static bool s_as_overlay = false;
 static lv_obj_t* s_overlay_root = nullptr;
 static lv_obj_t* s_underlying_scr = nullptr;
-static StandbyVariant s_variant = StandbyVariant::None;
+static std::atomic<StandbyVariant> s_variant{StandbyVariant::None};
 static std::atomic<uint32_t> s_paint_token{0};
 static std::atomic<uint32_t> s_paint_flushed{0};
 static SemaphoreHandle_t s_park_done = nullptr;
@@ -79,28 +78,28 @@ static bool PreferWallpaperVariant() {
 }
 
 static void TeardownVariant() {
-    if (s_variant == StandbyVariant::Classic) {
+    const StandbyVariant variant = s_variant.exchange(StandbyVariant::None, std::memory_order_acq_rel);
+    if (variant == StandbyVariant::Classic) {
         StandbyClassic_Teardown();
-    } else if (s_variant == StandbyVariant::Wallpaper) {
+    } else if (variant == StandbyVariant::Wallpaper) {
         StandbyWallpaper_Teardown();
-    } else if (s_variant == StandbyVariant::Clock) {
+    } else if (variant == StandbyVariant::Clock) {
         StandbyClock_Teardown();
     }
-    s_variant = StandbyVariant::None;
 }
 
 static void MountVariant(lv_obj_t* root, bool as_overlay) {
     if (PreferWallpaperVariant()) {
-        s_variant = StandbyVariant::Wallpaper;
+        s_variant.store(StandbyVariant::Wallpaper, std::memory_order_release);
         ESP_LOGI(TAG, "variant=wallpaper");
         StandbyWallpaper_Build(root);
         StandbyWallpaper_StartLoad();
     } else if (PowerPolicy::GetInstance().GetStandbyClockEnabled()) {
-        s_variant = StandbyVariant::Clock;
+        s_variant.store(StandbyVariant::Clock, std::memory_order_release);
         ESP_LOGI(TAG, "variant=clock");
         StandbyClock_Build(root);
     } else {
-        s_variant = StandbyVariant::Classic;
+        s_variant.store(StandbyVariant::Classic, std::memory_order_release);
         ESP_LOGI(TAG, "variant=classic");
         StandbyClassic_Build(root, as_overlay);
         StandbyClassic_StartRuntime();
@@ -114,7 +113,6 @@ static void TeardownHostState() {
     DisplayUiSetFullScreen(false);
     PowerLifecycleSetStandby(false);
     BluetoothResumeAfterStandby();
-    LinuxScreen::SetStandby(false);
     s_as_overlay = false;
     s_overlay_root = nullptr;
     s_underlying_scr = nullptr;
@@ -146,7 +144,6 @@ lv_obj_t* StandbyScreen::Create() {
     ClearStatusBindings();
     s_as_overlay = false;
     PowerLifecycleSetStandby(true);
-    LinuxScreen::SetStandby(true);
     MountVariant(scr, false);
     lv_obj_add_event_cb(scr, OnScreenUnloaded, LV_EVENT_SCREEN_UNLOADED, nullptr);
     VkKey_AttachScreen(scr, kScreenId,
@@ -193,7 +190,6 @@ void StandbyPresentation::Show() {
     s_as_overlay = true;
     BeginStandbyTiming();
     PowerLifecycleSetStandby(true);
-    LinuxScreen::SetStandby(true);
     s_paint_token.fetch_add(1, std::memory_order_relaxed);
     s_paint_flushed.store(0, std::memory_order_relaxed);
 
@@ -251,10 +247,11 @@ void StandbyPresentation::Dismiss() {
     // 唤醒推白帧完成前保持恢复窗口，前台应用业务等到画面落墨后再继续。
     PowerLifecycleSetStandbyResuming(true);
     PowerLifecycleResumeStandbyStorage();
+    const StandbyVariant variant = s_variant.load(std::memory_order_acquire);
     ESP_LOGI(TAG, "dismiss overlay (under=%p variant=%u)", static_cast<void*>(s_underlying_scr),
-             static_cast<unsigned>(s_variant));
+             static_cast<unsigned>(variant));
 
-    if (s_variant == StandbyVariant::Classic) {
+    if (variant == StandbyVariant::Classic) {
         StandbyClassic_StopRuntime();
     }
 
@@ -262,7 +259,6 @@ void StandbyPresentation::Dismiss() {
     s_overlay_root = nullptr;
     EndStandbyTiming();
     PowerLifecycleSetStandby(false);
-    LinuxScreen::SetStandby(false);
 
     if (overlay != nullptr) {
         lv_obj_remove_event_cb(overlay, OnOverlayDeleted);
@@ -318,7 +314,7 @@ bool StandbyPresentation::IsPaintReady() {
     if (!PowerLifecycleIsStandby()) {
         return false;
     }
-    if (s_variant == StandbyVariant::Wallpaper) {
+    if (s_variant.load(std::memory_order_acquire) == StandbyVariant::Wallpaper) {
         return StandbyWallpaper_IsContentReady();
     }
     // 经典页：须等至少一帧 flush 落地，避免 standby_lp 过早 Park 在 CPU0 上再次刷屏
@@ -387,9 +383,9 @@ bool StandbyPresentation::EnterEpdSleep() {
 
 static void PeriodicRefreshAsync(void* /*arg*/) {
     bool ok = false;
-    if (PowerLifecycleIsStandby() && s_variant == StandbyVariant::Clock) {
+    if (PowerLifecycleIsStandby() && s_variant.load(std::memory_order_acquire) == StandbyVariant::Clock) {
         if (auto* disp = LVAdapterDisplay::Instance()) {
-            ok = disp->RefreshStandbyPeriodic(StandbyClock_RefreshNow);
+            ok = disp->RefreshStandbyFrame(StandbyClock_RefreshNow());
         }
     }
     s_park_ok.store(ok);
@@ -398,16 +394,16 @@ static void PeriodicRefreshAsync(void* /*arg*/) {
     }
 }
 
-bool StandbyPresentation::NeedsPeriodicRefresh() {
-    return PowerLifecycleIsStandby() && s_variant == StandbyVariant::Clock;
-}
-
-bool StandbyPresentation::HasPendingPeriodicRefresh() {
-    return NeedsPeriodicRefresh() && StandbyClock_NeedsRefresh();
+std::optional<uint64_t> StandbyPresentation::NextPeriodicRefreshDelayUs() {
+    if (!PowerLifecycleIsStandby() || s_variant.load(std::memory_order_acquire) != StandbyVariant::Clock) {
+        return std::nullopt;
+    }
+    return StandbyClock_NextRefreshDelayUs();
 }
 
 bool StandbyPresentation::RefreshPeriodic() {
-    return NeedsPeriodicRefresh() && RunOnLvglSync(PeriodicRefreshAsync, 20, 20) && s_park_ok.load();
+    return PowerLifecycleIsStandby() && s_variant.load(std::memory_order_acquire) == StandbyVariant::Clock &&
+           RunOnLvglSync(PeriodicRefreshAsync, 20, 20) && s_park_ok.load();
 }
 
 void StandbyPresentation::ExitEpdSleep() {
