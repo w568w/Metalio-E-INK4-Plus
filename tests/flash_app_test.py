@@ -23,7 +23,7 @@ class FakePort:
 class FlashAppTests(unittest.TestCase):
     def test_returns_as_soon_as_selected_milestone_arrives(self):
         with tempfile.TemporaryDirectory() as temporary:
-            port = FakePort([b"HomeScreen: home page 1/2", b"SD ok at /sdcard"])
+            port = FakePort([b"HomeScreen: home page 1/2", b"SD mounted init_khz=400"])
             args = argparse.Namespace(ready="storage", boot_timeout=90, observe=0)
             timings = {}
             flash.observe(port, "unused", args, Path(temporary), timings, time.monotonic())
