@@ -5,5 +5,5 @@ else()
     set(network lwip)
 endif()
 idf_component_register(SRCS "transport.cc" "tls_stream.cc" "trojan.cc" "http.cc"
-    INCLUDE_DIRS "include" REQUIRES ${network} mbedtls esp_hw_support esp_timer
-    PRIV_REQUIRES esp_http_client tcp_transport)
+    INCLUDE_DIRS "include"
+    PRIV_REQUIRES ${network} mbedtls esp_timer esp_http_client tcp_transport)

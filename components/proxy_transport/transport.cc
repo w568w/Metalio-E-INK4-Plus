@@ -55,9 +55,10 @@ public:
     ~SocketStream() override {
         close(fd_);
     }
-    int Wait(short events) {
+    int Wait(short events, int64_t limit = -1) {
+        const int64_t stop_at = limit >= 0 ? std::min(deadline_, limit) : deadline_;
         for (;;) {
-            int64_t left = deadline_ - MonotonicMs();
+            int64_t left = stop_at - MonotonicMs();
             if (left <= 0)
                 return -ETIMEDOUT;
             pollfd p{fd_, events, 0};
@@ -115,11 +116,17 @@ public:
         if (getaddrinfo(target.host.c_str(), service.c_str(), &hints, &addresses))
             return {nullptr, -EHOSTUNREACH};
         Connection result{nullptr, -EHOSTUNREACH};
-        for (auto* address = addresses; address; address = address->ai_next) {
-            if (deadline <= MonotonicMs()) {
+        size_t remaining = 0;
+        for (auto* it = addresses; it; it = it->ai_next)
+            ++remaining;
+        for (auto* address = addresses; address; address = address->ai_next, --remaining) {
+            const int64_t now = MonotonicMs();
+            if (deadline <= now) {
                 result.error = -ETIMEDOUT;
                 break;
             }
+            const int64_t slice = std::max<int64_t>(2000, (deadline - now) / static_cast<int64_t>(remaining));
+            const int64_t attempt_deadline = std::min(deadline, now + slice);
             int fd = socket(address->ai_family, SOCK_STREAM, address->ai_protocol);
             if (fd < 0) {
                 result.error = -errno;
@@ -136,7 +143,7 @@ public:
                     result.error = -errno;
                     continue;
                 }
-                result.error = stream->Wait(POLLOUT);
+                result.error = stream->Wait(POLLOUT, attempt_deadline);
                 if (result.error)
                     continue;
                 int error = 0;

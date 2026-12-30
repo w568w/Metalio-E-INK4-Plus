@@ -36,7 +36,7 @@ public:
             failed_ = WriteAll(*stream_, preface_.data(), preface_.size());
             if (failed_)
                 return failed_;
-            preface_.clear(); // server-first protocols need CONNECT before reading
+            std::string().swap(preface_); // server-first protocols need CONNECT before reading
         }
         return stream_->Read(data, size);
     }
@@ -48,13 +48,15 @@ public:
         if (preface_.empty())
             return stream_->Write(data, size);
         // 将协议头和首段数据合并，大小限制取自 Mbed TLS 的单条出站记录上限。
-        const size_t count = std::min<size_t>(size, MBEDTLS_SSL_OUT_CONTENT_LEN - preface_.size());
+        const size_t room =
+            preface_.size() < MBEDTLS_SSL_OUT_CONTENT_LEN ? MBEDTLS_SSL_OUT_CONTENT_LEN - preface_.size() : 0;
+        const size_t count = std::min<size_t>(size, room);
         preface_.append(static_cast<const char*>(data), count);
         failed_ = WriteAll(*stream_, preface_.data(), preface_.size());
         if (failed_)
             return failed_;
-        preface_.clear();
-        return static_cast<int>(count);
+        std::string().swap(preface_);
+        return count ? static_cast<int>(count) : stream_->Write(data, size);
     }
 
 private:

@@ -63,6 +63,7 @@ public:
             mbedtls_ssl_set_hostname(&ssl_, options.server_name.c_str()))
             return -EPROTO;
         mbedtls_ssl_set_bio(&ssl_, this, Send, Receive, nullptr);
+        io_error_ = 0;
         int result;
         do {
             result = mbedtls_ssl_handshake(&ssl_);
@@ -77,17 +78,20 @@ public:
     int Read(void* data, size_t size) override {
         if (!size)
             return 0;
+        io_error_ = 0;
         int result;
         do {
             result = mbedtls_ssl_read(&ssl_, static_cast<uint8_t*>(data), std::min<size_t>(size, INT_MAX));
         } while (Retry(result));
-        if (result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
+        if (result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY ||
+            (result == MBEDTLS_ERR_SSL_CONN_EOF && io_error_ == 0))
             return 0;
         return result < 0 ? Failure() : result;
     }
     int Write(const void* data, size_t size) override {
         if (!size)
             return 0;
+        io_error_ = 0;
         int result;
         do {
             result =
@@ -98,7 +102,11 @@ public:
 
 private:
     static bool Retry(int result) {
-        return result == MBEDTLS_ERR_SSL_WANT_READ || result == MBEDTLS_ERR_SSL_WANT_WRITE;
+        return result == MBEDTLS_ERR_SSL_WANT_READ || result == MBEDTLS_ERR_SSL_WANT_WRITE
+#ifdef MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET
+               || result == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET
+#endif
+            ;
     }
     int Failure() const {
         return io_error_ ? io_error_ : -EPROTO;

@@ -28,6 +28,11 @@ struct Transport {
     }
     static int Connect(esp_transport_handle_t handle, const char* host, int port, int timeout_ms) {
         auto& self = Get(handle);
+        if (!host || port <= 0 || port > 65535) {
+            self.error = -EINVAL;
+            errno = EINVAL;
+            return -1;
+        }
         // Stream 的绝对截止时间覆盖连接、TLS 和整段响应读取，不会在每次 read 时重置。
         auto connection = self.dialer.Dial({host, static_cast<uint16_t>(port)},
                                            proxy_transport::MonotonicMs() + timeout_ms);
@@ -43,6 +48,8 @@ struct Transport {
     }
     static int Read(esp_transport_handle_t handle, char* data, int size, int) {
         auto& self = Get(handle);
+        if (!self.stream)
+            return self.Result(-ENOTCONN);
         if (self.response.error_code)
             return self.Result(-ECANCELED);
         const int count = self.stream->Read(data, size);
@@ -56,6 +63,8 @@ struct Transport {
     }
     static int Write(esp_transport_handle_t handle, const char* data, int size, int) {
         auto& self = Get(handle);
+        if (!self.stream)
+            return self.Result(-ENOTCONN);
         return self.Result(self.stream->Write(data, size));
     }
     static int Close(esp_transport_handle_t handle) {
@@ -99,8 +108,10 @@ Response Request(proxy_transport::Dialer& dialer, const std::string& method, con
         return response;
     }
     for (const auto& header : headers) {
-        if (header.first.find_first_of("\r\n") != std::string::npos ||
-            header.second.find_first_of("\r\n") != std::string::npos) {
+        if (header.first.empty() || header.first.find_first_of("\r\n:") != std::string::npos ||
+            header.first.find('\0') != std::string::npos ||
+            header.second.find_first_of("\r\n") != std::string::npos ||
+            header.second.find('\0') != std::string::npos) {
             response.error_code = -EINVAL;
             return response;
         }
@@ -132,12 +143,22 @@ Response Request(proxy_transport::Dialer& dialer, const std::string& method, con
         response.error_code = -EIO;
         return response;
     }
-    esp_http_client_set_header(client.get(), "Accept-Encoding", "identity");
-    esp_http_client_set_header(client.get(), "Connection", "close");
-    for (const auto& header : headers)
-        esp_http_client_set_header(client.get(), header.first.c_str(), header.second.c_str());
-    if (method == "POST" || method == "PUT")
-        esp_http_client_set_post_field(client.get(), body.data(), body.size());
+    if (esp_http_client_set_header(client.get(), "Accept-Encoding", "identity") != ESP_OK ||
+        esp_http_client_set_header(client.get(), "Connection", "close") != ESP_OK) {
+        response.error_code = -ENOMEM;
+        return response;
+    }
+    for (const auto& header : headers) {
+        if (esp_http_client_set_header(client.get(), header.first.c_str(), header.second.c_str()) != ESP_OK) {
+            response.error_code = -ENOMEM;
+            return response;
+        }
+    }
+    if ((method == "POST" || method == "PUT") &&
+        esp_http_client_set_post_field(client.get(), body.data(), body.size()) != ESP_OK) {
+        response.error_code = -ENOMEM;
+        return response;
+    }
     const auto result = esp_http_client_perform(client.get());
     response.status = esp_http_client_get_status_code(client.get());
     // IDF expects a length/chunk terminator; HTTP also permits a body delimited by FIN.
