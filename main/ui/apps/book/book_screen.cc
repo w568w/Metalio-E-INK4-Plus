@@ -59,6 +59,7 @@ static std::string s_boot_resume_path, s_boot_resume_context;
 
 void PrepareBookEntry(BookUiState::NavRoot root) {
     auto& st = Book_State();
+    BookExternalClear();
     CancelShelfDirectory();
     ReleaseReaderSessionForLeave();
     st.shelf.shelf_multi = false;

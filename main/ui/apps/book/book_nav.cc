@@ -396,7 +396,16 @@ bool QueueReaderPageTurn(int dir) {
     }
     if (!ReaderPageWorkPending() &&
         (dir > 0 ? !st.reader.session->HasNextPage() : !st.reader.session->HasPrevPage())) {
-        return st.reader.launch.adjacent && st.reader.launch.adjacent(dir > 0 ? 1 : -1);
+        if (const auto& host = st.reader.launch.host_toc; host && host->Valid()) {
+            const int step = dir > 0 ? 1 : -1;
+            const int next = host->Adjacent(step);
+            if (next >= 0) {
+                host->Select(next, step > 0 ? StartAt::First : StartAt::Last);
+            } else if (st.reader.launch.on_boundary) {
+                st.reader.launch.on_boundary(step);
+            }
+            return true;
+        }
     }
     return RequestReaderNavigation(BookSession::NavigationKind::kDelta, dir);
 }
@@ -561,10 +570,6 @@ void ReleaseReaderSessionForLeave() {
 }
 
 // 导航确定执行后清理当前正文；等待或取消导航时保留活动页面的会话和字库。
-void ClearReaderHost() {
-    Book_State().reader.ClearHost();
-}
-
 void ReleaseReaderForSystemHome() {
     auto* read_scr = Book_State().reader.read_scr;
     if (read_scr != nullptr && read_scr == lv_screen_active()) {

@@ -105,12 +105,10 @@ struct BookUiState {
 
     struct Reader {
         ReaderLaunch launch;          // 当前宿主阅读请求。
-        ReaderLaunch pending_launch;  // 等待导航真正执行期间暂存的请求。
         std::unique_ptr<BookSession> session;
         RasterImage toc_cover;
         void ClearHost() {
             launch = {};
-            pending_launch = {};
         }
         bool HasHost() const {
             return !launch.book.path.empty();

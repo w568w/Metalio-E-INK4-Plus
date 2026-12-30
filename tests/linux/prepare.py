@@ -10,7 +10,7 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / 'main/display/screen/linux_screen'
+SOURCE = ROOT / 'main/business/linux_vm'
 URL = 'https://raw.githubusercontent.com/cnlohr/mini-rv32ima-images/7da8c6e486b7d510426b5c2283cd338abcf04eb7/images/linux-6.1.14-rv32nommu-cnl-1.zip'
 ARCHIVE_SHA256 = 'add651195348b538c309becb39c5f8ef4f9d15ec275a2954b02016fc38091393'
 IMAGE_SHA256 = '5f596134705d5aa8e7c8c406695a560d08faaff4a86bc715659e53cbebba6c7e'

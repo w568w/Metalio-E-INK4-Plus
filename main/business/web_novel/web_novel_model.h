@@ -31,7 +31,10 @@ inline void Set(cJSON* obj, const char* key, const std::string& value) {
 }
 template <typename... Args>
 inline std::string Format(const char* format, Args... args) {
-    std::string message(std::snprintf(nullptr, 0, format, args...), '\0');
+    const int n = std::snprintf(nullptr, 0, format, args...);
+    if (n <= 0)
+        return {};
+    std::string message(static_cast<size_t>(n), '\0');
     std::snprintf(message.data(), message.size() + 1, format, args...);
     return message;
 }
@@ -76,7 +79,7 @@ std::string ResumeChapter(const std::vector<Item>& chapters, const std::string& 
                           const std::string& remote);
 ProgressResolution ResolveProgress(const ProgressState& local, const std::string& remote,
                                    bool remote_fresh, const std::vector<Item>& chapters);
-std::string EscapeXml(const std::string& text);
+std::string EscapeXml(const std::string& text, bool newlines_to_br = true);
 std::string Quote(const std::string& text);
 
 // 无递归、零 DOM 的流式 JSON 扫描器：用于大目录响应，避免 cJSON 为短键名耗尽内部 SRAM。

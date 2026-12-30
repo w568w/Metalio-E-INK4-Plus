@@ -1,7 +1,7 @@
-#include "novalpie_chapter.h"
+#include "novalpie_site.h"
 #include "novelia_site.h"
 #include "web_novel_model.h"
-#include "web_novel_epub.h"
+#include "chapter_epub.h"
 #include <cassert>
 #include <fstream>
 using namespace web_novel;
@@ -27,30 +27,24 @@ int main(int argc, char** argv) {
     assert(NoveliaFolders(folders.get()).at(0).title == "收藏 & 中文");
     auto favorites = Parse(R"({"items":[{"providerId":"syosetu","novelId":"n123","titleZh":"小说"}]})");
     assert(NoveliaNovels(favorites.get()).at(0).id == "syosetu/n123");
-    auto toc = Parse(R"({"toc":[{"titleZh":"第一卷"},{"chapterId":"01","titleJp":"one"},{"chapterId":2,"titleZh":"二"}]})");
-    auto items = NoveliaToc(toc.get());
-    assert(items.size() == 3);
-    assert(items[0].volume);
-    assert(items[1].id == "01");
-    assert(items[2].id == "2");
-    Set(toc.get(), "lastReadChapterId", "2");
-    const auto remote = Text(toc.get(), "lastReadChapterId");
-    assert(ResumeChapter(items, "", remote) == "2");
-    assert(ResumeChapter(items, "01", remote) == "01");
-    assert(ResumeChapter(items, "removed", remote) == "2");
+    const std::vector<Item> items = {
+        {"", "第一卷", true}, {"01", "one", false}, {"2", "二", false}};
+    assert(ResumeChapter(items, "", "2") == "2");
+    assert(ResumeChapter(items, "01", "2") == "01");
+    assert(ResumeChapter(items, "removed", "2") == "2");
     assert(ResumeChapter(items, "01", "") == "01");
     assert(ResumeChapter(items, "", "").empty());
     assert(ResumeChapter(items, "removed", "removed").empty());
-    assert(ResumeChapter({}, "01", remote).empty());
-    auto volume_toc = Parse(R"({"toc":[{"chapterId":"01"},{"titleJp":"卷二"},{"chapterId":"02"}]})");
-    assert(ResumeChapter(NoveliaToc(volume_toc.get()), "", "02") == "02");
-    auto snapshot = Parse(Encode(toc.get()));
-    assert(ResumeChapter(NoveliaToc(snapshot.get()), "", Text(snapshot.get(), "lastReadChapterId")) == "2");
+    assert(ResumeChapter({}, "01", "2").empty());
+    const std::vector<Item> volume_items = {
+        {"01", "c1", false}, {"", "卷二", true}, {"02", "c2", false}};
+    assert(ResumeChapter(volume_items, "", "02") == "02");
     std::string error;
     auto changed = Parse(R"({"books":[]})");
     assert(NoveliaNovels(changed.get(), &error).empty() && !error.empty());
     assert(Quote("a/b 中") == "a%2Fb%20%E4%B8%AD");
     assert(EscapeXml("<a&\n") == "&lt;a&amp;<br/>");
+    assert(EscapeXml("书名\n副标题", false) == "书名 副标题");
     std::string image = std::string(argv[1]) + ".image";
     { std::ofstream file(image); file << "image-bytes"; }
     const auto xhtml = image + ".xhtml";

@@ -31,7 +31,7 @@
 python tests/run.py --idf /path/to/esp-idf --linux-image build/linux-assets/metalio/e-ink/linux/Image
 ```
 
-`linux_boot_test` 用与固件相同的核心和设备树启动参考镜像，验证登录、Shell 运算、`uname` 和关机，没有镜像时跳过。`linux_console_test` 检查折行、退格和翻页取值。`linux_preview` 渲染中英文界面截图到 `build/ui-preview/linux-screens/`。
+`linux_boot_test` 用与固件相同的核心和设备树启动参考镜像，验证登录、Shell 运算、`uname` 和关机，没有镜像时跳过。`linux_console_test` 检查折行、退格和翻页取值。
 
 ## 维护
 

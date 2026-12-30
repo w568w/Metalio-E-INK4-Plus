@@ -1961,7 +1961,8 @@ static void BindTocRows() {
         const bool current = home ? at_home : !at_home && i == current_chapter;
         const auto* font = current ? UiFont(UiFontRole::LargeEmphasis) : Book_ItemFont();
         if (!entry.selectable) {
-            font = Book_HeadingFont();  // 卷标题比章节粗，且不可点。
+            const auto* heading = UiFont(UiFontRole::Title);
+            font = heading ? heading : Book_ItemFont();  // 卷标题比章节粗，且不可点。
         }
         const int ordinal_w =
             split

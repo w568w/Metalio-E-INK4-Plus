@@ -7,6 +7,18 @@
 #include <vector>
 
 namespace web_novel {
+std::string HashKey(const std::string& value);
+bool EnsureDir(const std::string& directory);
+
+struct CacheUsage {
+    uint64_t bytes = 0;
+    int files = 0;
+    bool ok = true;
+};
+// 仅统计或删除章节缓存与目录快照，保留账号、代理和阅读进度。
+CacheUsage MeasureCache(const std::string& root);
+CacheUsage ClearCache(const std::string& root);
+
 enum class FetchPolicy { Refresh, PreferCache };
 struct Fetched {
     Json json{nullptr, cJSON_Delete};
@@ -35,7 +47,6 @@ public:
     virtual const char* AppName() const = 0;
     std::string Root() const;
     virtual std::vector<Choice> TranslationChoices() const { return {}; }
-    bool SupportsTranslation() const { return !TranslationChoices().empty(); }
 
     // 生命周期与网络回调。
     bool Init();
@@ -81,7 +92,7 @@ public:
     std::string RecentPath() const;
     std::vector<Item> LoadRecent();
     bool RecordRecent(const Item& novel, const Item& chapter);
-    virtual std::string ProgressPath(const Item& novel) const;
+    std::string ProgressPath(const Item& novel) const;
     std::string Last(const Item& novel);
     ProgressState LoadProgress(const Item& novel);
     bool SaveProgress(const Item& novel, const ProgressState& state);

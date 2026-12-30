@@ -1,6 +1,5 @@
 #include "novelia_site.h"
 #include "assets/lang_web_novel.h"
-#include "sd_file.h"
 #include <algorithm>
 #include <cerrno>
 #include <strings.h>
@@ -93,26 +92,6 @@ std::vector<Item> NoveliaNovels(const cJSON* response, std::string* error) {
     }
     return result;
 }
-std::vector<Item> NoveliaToc(const cJSON* response, std::string* error) {
-    std::vector<Item> result;
-    const auto* array = cJSON_GetObjectItemCaseSensitive(response, "toc");
-    if (!cJSON_IsArray(array)) {
-        if (error)
-            *error = LangString_WEB_NOVEL_TOC_INVALID;
-        return result;
-    }
-    const cJSON* item;
-    cJSON_ArrayForEach(item, array) {
-        auto* id = cJSON_GetObjectItemCaseSensitive(item, "chapterId");
-        std::string value;
-        if (cJSON_IsString(id))
-            value = id->valuestring;
-        else if (cJSON_IsNumber(id))
-            value = std::to_string(static_cast<int64_t>(id->valuedouble));
-        result.push_back({value, NoveliaTitle(item), value.empty()});
-    }
-    return result;
-}
 
 std::vector<Choice> NoveliaService::TranslationChoices() const {
     std::vector<Choice> choices;
@@ -174,6 +153,10 @@ bool NoveliaService::TestProxy(const cJSON* input) {
     if (!dialer)
         return false;
     auto response = Request(*dialer, "GET", std::string(kApi) + "/user/favored");
+    if (cancelled && cancelled()) {
+        error = LangString_WEB_NOVEL_CANCELLED;
+        return false;
+    }
     if (response.error_code != 0 || response.status < 200 || response.status >= 500) {
         error = ApiError(response);
         return false;
@@ -213,6 +196,10 @@ proxy_transport::Response NoveliaService::Api(const std::string& method, const s
                 Write(Root() + "/config.json", Encode(config.get()));
                 headers.front().second = "Bearer " + refreshed;
                 response = Request(*dialer, method, url, body, headers);
+                if (cancelled && cancelled()) {
+                    response.error_code = -ECANCELED;
+                    return response;
+                }
             }
         }
     }
@@ -237,6 +224,7 @@ CatalogPage NoveliaService::LoadNovels(const std::string& folder, int page, int 
     const bool next = pages ? page + 1 < pages : items.size() == static_cast<size_t>(page_size);
     return {std::move(items), pages, next, std::move(data.error)};
 }
+namespace {
 // 流式解析 /novel/{provider}/{id}，提取标题、lastReadChapterId 与 toc，避免 cJSON 耗尽内部 SRAM。
 bool ParseNoveliaDirectory(const std::string& json, Directory& out) {
     JsonScanner sc(json);
@@ -314,6 +302,7 @@ std::string ParseNoveliaAuthors(const std::string& json) {
     });
     return authors;
 }
+} // namespace
 
 Directory NoveliaService::LoadDirectory(const Item& book, FetchPolicy policy) {
     const auto [provider, novel_id] = SplitNovelId(book.id);
@@ -350,7 +339,7 @@ bool NoveliaService::PrepareChapter(const Item& novel, const Item& chapter, cons
         out_error = LangString_NOVELIA_TRANSLATION_UNSUPPORTED;
         return false;
     }
-    cache_root = Root() + "/chapters/" + sd_file::Key(novel.id + "/" + chapter.id);
+    cache_root = Root() + "/chapters/" + HashKey(novel.id + "/" + chapter.id);
     epub_filename = mode + ".epub";
     return true;
 }

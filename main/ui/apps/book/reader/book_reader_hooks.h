@@ -23,7 +23,7 @@ struct HostToc {
     std::shared_ptr<const ReaderToc> toc;
     // 下标对应宿主自己的章节列表，阅读请求存活期间该映射须保持不变。
     int index = -1;
-    std::function<bool(int)> open; // UI 任务调用；true 表示接受异步打开请求。
+    std::function<bool(int, StartAt)> open; // UI 任务调用；true 表示接受异步打开请求。
     bool Valid() const {
         return toc && index >= 0 && index < static_cast<int>(toc->entries.size()) &&
                toc->entries[index].selectable && static_cast<bool>(open);
@@ -36,12 +36,12 @@ struct HostToc {
         return -1;
     }
     // 宿主可能在回调中替换当前 launch，调用期间独立持有回调。
-    bool Select(int target) const {
+    bool Select(int target, StartAt start = StartAt::First) const {
         if (!toc || target < 0 || target >= static_cast<int>(toc->entries.size()) ||
             !toc->entries[target].selectable)
             return false;
         auto select = open;
-        return select && select(target);
+        return select && select(target, start);
     }
 };
 struct ReaderLaunch {
@@ -49,8 +49,7 @@ struct ReaderLaunch {
     StartAt start = StartAt::Saved;
     std::string boot_context; // 由宿主解释的关机续读信息。
     std::optional<HostToc> host_toc; // 为空时目录来自文档本身。
-    std::function<bool(int)> adjacent; // -1 前一项，+1 后一项；true 表示已处理
+    void (*on_boundary)(int direction) = nullptr; // -1 已是首章，+1 已是末章。
     std::function<void()> opened;
-    std::function<void()> returning;
-    std::function<void()> suspending;
+    void (*suspending)() = nullptr;
 };

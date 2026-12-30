@@ -119,7 +119,7 @@ esp_err_t Get(httpd_req_t* req) {
         std::lock_guard<std::mutex> lock(mutex);
         Set(value.get(), "message", status);
         auto config = Parse(visible);
-        cJSON_AddItemToObject(value.get(), "config", config.release());
+        cJSON_AddItemToObject(value.get(), "config", config ? config.release() : cJSON_CreateObject());
     }
     auto body = Encode(value.get());
     httpd_resp_set_type(req, "application/json");
@@ -134,16 +134,20 @@ esp_err_t Post(httpd_req_t* req) {
     size_t offset = 0;
     while (offset < body.size()) {
         int n = httpd_req_recv(req, &body[offset], body.size() - offset);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT)
+            continue;
         if (n <= 0)
             return ESP_FAIL;
         offset += n;
     }
     PowerPolicy::GetInstance().NotifyUserActivity();
-    if (!enqueue(std::move(body))) {
+    // 先置 PROCESSING 再入队，避免 worker 先执行完写入最终状态后被此处覆盖。
+    PortalStatus(LangString_WEB_NOVEL_PORTAL_PROCESSING);
+    if (!enqueue || !enqueue(std::move(body))) {
+        PortalStatus(LangString_WEB_NOVEL_PORTAL_BUSY);
         httpd_resp_set_status(req, "503 Service Unavailable");
         return httpd_resp_sendstr(req, LangString_WEB_NOVEL_PORTAL_BUSY);
     }
-    PortalStatus(LangString_WEB_NOVEL_PORTAL_PROCESSING);
     httpd_resp_set_status(req, "202 Accepted");
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     return httpd_resp_sendstr(req, LangString_WEB_NOVEL_PORTAL_PROCESSING);
@@ -206,5 +210,9 @@ void StopPortal() {
         ESP_LOGI("WebNovelPortal", "phone portal stopped");
     }
     network_hold.reset();
+    enqueue = {};
+    std::lock_guard<std::mutex> lock(mutex);
+    status.clear();
+    visible.clear();
 }
 } // namespace web_novel

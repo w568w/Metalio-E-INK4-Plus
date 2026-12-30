@@ -1,119 +1,133 @@
 #pragma once
+#include <cstring>
 
-extern const char* LangString_WEB_NOVEL_HTTP_INVALID_REQUEST;
-extern const char* LangString_WEB_NOVEL_HTTP_UNSUPPORTED_METHOD;
-extern const char* LangString_WEB_NOVEL_HTTP_RESPONSE_TOO_LARGE;
-extern const char* LangString_WEB_NOVEL_HTTP_PROTOCOL_ERROR;
-extern const char* LangString_WEB_NOVEL_CONNECTION_FAILED_FMT;
-extern const char* LangString_WEB_NOVEL_LOGIN_FAILED_FMT;
-extern const char* LangString_WEB_NOVEL_REQUEST_FAILED_FMT;
-extern const char* LangString_WEB_NOVEL_CANCELLED;
-extern const char* LangString_WEB_NOVEL_NETWORK_NOT_READY;
-extern const char* LangString_WEB_NOVEL_LOGIN_EXPIRED;
-extern const char* LangString_WEB_NOVEL_OFFLINE_CACHE;
-extern const char* LangString_WEB_NOVEL_CONFLICT_TITLE;
-extern const char* LangString_WEB_NOVEL_CONFLICT_LOCAL_FMT;
-extern const char* LangString_WEB_NOVEL_CONFLICT_REMOTE_FMT;
-extern const char* LangString_WEB_NOVEL_CONFLICT_CANCEL;
-extern const char* LangString_WEB_NOVEL_SYNC_SYNCED;
-extern const char* LangString_WEB_NOVEL_SYNC_SYNCING;
-extern const char* LangString_WEB_NOVEL_SYNC_PENDING;
-extern const char* LangString_WEB_NOVEL_SYNC_CONFLICT;
-extern const char* LangString_WEB_NOVEL_IMAGE_WRITE_FAILED;
-extern const char* LangString_WEB_NOVEL_PROXY_SAVED;
-extern const char* LangString_WEB_NOVEL_PROXY_TEST_OK;
-extern const char* LangString_WEB_NOVEL_FORM_LOGIN_OK;
-extern const char* LangString_WEB_NOVEL_FORM_INVALID;
-extern const char* LangString_WEB_NOVEL_CACHE_TITLE;
-extern const char* LangString_WEB_NOVEL_CACHE_HINT;
-extern const char* LangString_WEB_NOVEL_CACHE_MB_FMT;
-extern const char* LangString_WEB_NOVEL_CACHE_KB_FMT;
-extern const char* LangString_WEB_NOVEL_CACHE_EMPTY;
-extern const char* LangString_WEB_NOVEL_CACHE_CLEARED;
-extern const char* LangString_WEB_NOVEL_CACHE_CLEAR_FAILED;
-extern const char* LangString_WEB_NOVEL_CACHE_MEASURE_FAILED;
-extern const char* LangString_WEB_NOVEL_CACHE_MEASURE;
-extern const char* LangString_WEB_NOVEL_CACHE_CLEAR;
-extern const char* LangString_WEB_NOVEL_BACK;
-extern const char* LangString_WEB_NOVEL_SETTINGS;
-extern const char* LangString_WEB_NOVEL_FROM_FIRST;
-extern const char* LangString_WEB_NOVEL_START_READING;
-extern const char* LangString_WEB_NOVEL_CONTINUE_READING;
-extern const char* LangString_WEB_NOVEL_LOGIN_TO_VIEW;
-extern const char* LangString_WEB_NOVEL_NO_ITEMS;
-extern const char* LangString_WEB_NOVEL_LOGIN_ON_PHONE;
-extern const char* LangString_WEB_NOVEL_SCAN_LOGIN;
-extern const char* LangString_WEB_NOVEL_REFRESH;
-extern const char* LangString_WEB_NOVEL_UNNAMED;
-extern const char* LangString_WEB_NOVEL_LAST_READ;
-extern const char* LangString_WEB_NOVEL_PAGE_FMT;
-extern const char* LangString_WEB_NOVEL_ACCOUNT_CONNECTION;
-extern const char* LangString_WEB_NOVEL_ACCOUNT_FMT;
-extern const char* LangString_WEB_NOVEL_LOGGED_OUT;
-extern const char* LangString_WEB_NOVEL_PROXY_FMT;
-extern const char* LangString_WEB_NOVEL_PROXY_DIRECT;
-extern const char* LangString_WEB_NOVEL_PROXY_UNCONFIGURED;
-extern const char* LangString_WEB_NOVEL_PHONE_SETUP;
-extern const char* LangString_WEB_NOVEL_LOGOUT;
-extern const char* LangString_WEB_NOVEL_READING_EXPERIENCE;
-extern const char* LangString_WEB_NOVEL_PREFETCH;
-extern const char* LangString_WEB_NOVEL_ON;
-extern const char* LangString_WEB_NOVEL_OFF;
-extern const char* LangString_WEB_NOVEL_PREFETCH_HINT;
-extern const char* LangString_WEB_NOVEL_SCAN_SETUP;
-extern const char* LangString_WEB_NOVEL_OPEN_LOGIN;
-extern const char* LangString_WEB_NOVEL_NEW_QR;
-extern const char* LangString_WEB_NOVEL_FAVORITES_INVALID;
-extern const char* LangString_WEB_NOVEL_FOLDER_ID_MISSING;
-extern const char* LangString_WEB_NOVEL_FOLDER_UNNAMED;
-extern const char* LangString_WEB_NOVEL_NOVELS_INVALID;
-extern const char* LangString_WEB_NOVEL_TOC_INVALID;
-extern const char* LangString_WEB_NOVEL_LOGIN_RESPONSE_INVALID;
-extern const char* LangString_WEB_NOVEL_CREDENTIALS_REQUIRED;
-extern const char* LangString_WEB_NOVEL_NO_SD;
-extern const char* LangString_WEB_NOVEL_SAVE_FAILED;
-extern const char* LangString_WEB_NOVEL_PROXY_INCOMPLETE;
-extern const char* LangString_WEB_NOVEL_CHAPTER_DIR_FAILED;
-extern const char* LangString_WEB_NOVEL_CHAPTER_TEXT_FAILED;
-extern const char* LangString_WEB_NOVEL_CHAPTER_SAVE_FAILED;
-extern const char* LangString_WEB_NOVEL_IMAGE_ALT;
-extern const char* LangString_WEB_NOVEL_IMAGE_PLACEHOLDER;
-extern const char* LangString_WEB_NOVEL_TAB_FAVORITES;
-extern const char* LangString_WEB_NOVEL_TAB_RECENT;
-extern const char* LangString_WEB_NOVEL_NO_RECENT;
-extern const char* LangString_WEB_NOVEL_NOVELS_HEADING;
-extern const char* LangString_WEB_NOVEL_TOC_HEADING;
-extern const char* LangString_WEB_NOVEL_SETTINGS_HEADING_FMT;
-extern const char* LangString_WEB_NOVEL_LOGIN_HEADING;
-extern const char* LangString_WEB_NOVEL_LOGIN_HINT;
-extern const char* LangString_WEB_NOVEL_LOADING_FOLDERS;
-extern const char* LangString_WEB_NOVEL_LOADING_NOVELS;
-extern const char* LangString_WEB_NOVEL_LOADING_TOC;
-extern const char* LangString_WEB_NOVEL_LOADING_CHAPTER;
-extern const char* LangString_WEB_NOVEL_FIRST_CHAPTER;
-extern const char* LangString_WEB_NOVEL_LAST_CHAPTER;
-extern const char* LangString_WEB_NOVEL_STARTING_PORTAL;
-extern const char* LangString_WEB_NOVEL_PORTAL_READY;
-extern const char* LangString_WEB_NOVEL_PORTAL_PROCESSING;
-extern const char* LangString_WEB_NOVEL_PORTAL_BUSY;
-extern const char* LangString_WEB_NOVEL_PORTAL_CLOSED;
-extern const char* LangString_WEB_NOVEL_PORTAL_FAILED;
-extern const char* LangString_WEB_NOVEL_SETTING_SAVE_FAILED;
-extern const char* LangString_WEB_NOVEL_LOGOUT_DONE;
-extern const char* LangString_WEB_NOVEL_LOGOUT_FAILED;
-extern const char* LangString_WEB_NOVEL_QUEUE_FULL;
-extern const char* LangString_WEB_NOVEL_QUEUE_CREATE_FAILED;
-extern const char* LangString_WEB_NOVEL_WORKER_FAILED;
-extern const char* LangString_WEB_NOVEL_SD_BUSY;
+#ifndef LANG_PICK_DEFINED
+#define LANG_PICK_DEFINED
+const char* LangCurrent();
+inline const char* LangPick(const char* zh, const char* en) {
+    const char* code = LangCurrent();
+    return (code && std::strncmp(code, "zh", 2) == 0) ? zh : en;
+}
+#endif
 
-extern const char* LangString_NOVELIA_NOVEL_ID_MISSING;
-extern const char* LangString_NOVELIA_TRANSLATION_UNSUPPORTED;
-extern const char* LangString_NOVELIA_TRANSLATION_UNAVAILABLE;
-extern const char* LangString_NOVELIA_TRANSLATION_AVAILABLE_FMT;
-extern const char* LangString_NOVELIA_TRANSLATION_SOURCE;
+#define LangString_WEB_NOVEL_BACK LangPick("返回", "Back")
+#define LangString_WEB_NOVEL_SETTINGS LangPick("设置", "Settings")
+#define LangString_WEB_NOVEL_FROM_FIRST LangPick("从第一章开始", "Start from chapter one")
+#define LangString_WEB_NOVEL_START_READING LangPick("开始阅读", "Start reading")
+#define LangString_WEB_NOVEL_CONTINUE_READING LangPick("继续阅读", "Continue reading")
+#define LangString_WEB_NOVEL_LOGIN_TO_VIEW LangPick("登录后查看收藏", "Log in to view favorites")
+#define LangString_WEB_NOVEL_NO_ITEMS LangPick("暂无内容", "No items")
+#define LangString_WEB_NOVEL_LOGIN_ON_PHONE LangPick("在手机上完成账号登录", "Complete sign-in on your phone")
+#define LangString_WEB_NOVEL_SCAN_LOGIN LangPick("扫码登录", "Scan to log in")
+#define LangString_WEB_NOVEL_REFRESH LangPick("刷新", "Refresh")
+#define LangString_WEB_NOVEL_UNNAMED LangPick("未命名", "Untitled")
+#define LangString_WEB_NOVEL_LAST_READ LangPick("上次", "Last read")
+#define LangString_WEB_NOVEL_PAGE_FMT LangPick("第 %d 页", "Page %d")
+#define LangString_WEB_NOVEL_ACCOUNT_CONNECTION LangPick("账号与连接", "Account & connection")
+#define LangString_WEB_NOVEL_ACCOUNT_FMT LangPick("当前登录：%s", "Logged in: %s")
+#define LangString_WEB_NOVEL_LOGGED_OUT LangPick("未登录", "Not logged in")
+#define LangString_WEB_NOVEL_PROXY_FMT LangPick("当前代理：%s", "Proxy: %s")
+#define LangString_WEB_NOVEL_PROXY_DIRECT LangPick("未启用（直连）", "Disabled (direct)")
+#define LangString_WEB_NOVEL_PROXY_UNCONFIGURED LangPick("Trojan（未配置）", "Trojan (not configured)")
+#define LangString_WEB_NOVEL_PHONE_SETUP LangPick("通过 WiFi 配置账户与代理设置", "Set up account & proxy via Wi-Fi")
+#define LangString_WEB_NOVEL_LOGOUT LangPick("退出登录", "Log out")
+#define LangString_WEB_NOVEL_READING_EXPERIENCE LangPick("阅读体验", "Reading experience")
+#define LangString_WEB_NOVEL_PREFETCH LangPick("下一章预取", "Prefetch next chapter")
+#define LangString_WEB_NOVEL_ON LangPick("开启", "On")
+#define LangString_WEB_NOVEL_OFF LangPick("关闭", "Off")
+#define LangString_WEB_NOVEL_PREFETCH_HINT LangPick("提前缓存下一章，方便翻章时快速阅读", "Cache the next chapter for faster reading")
+#define LangString_WEB_NOVEL_SCAN_SETUP LangPick("扫码配置代理与账号", "Scan to set up your proxy and sign in")
+#define LangString_WEB_NOVEL_OPEN_LOGIN LangPick("打开登录页面", "Open sign-in page")
+#define LangString_WEB_NOVEL_NEW_QR LangPick("重新生成二维码", "Generate a new QR code")
+#define LangString_WEB_NOVEL_PROXY_SAVED LangPick("代理设置已保存", "Proxy settings saved")
+#define LangString_WEB_NOVEL_PROXY_TEST_OK LangPick("连接成功；点击「保存代理」后生效", "Connected. Save the proxy settings to apply them.")
+#define LangString_WEB_NOVEL_FORM_LOGIN_OK LangPick("登录成功，请返回设备", "Logged in. Return to the device.")
+#define LangString_WEB_NOVEL_FORM_INVALID LangPick("无效操作", "Invalid action")
+#define LangString_WEB_NOVEL_CACHE_TITLE LangPick("本地缓存", "Local cache")
+#define LangString_WEB_NOVEL_CACHE_HINT LangPick("点「统计缓存」查看占用", "Measure cache to check storage usage")
+#define LangString_WEB_NOVEL_CACHE_MB_FMT LangPick("已使用 %.1f MB，共 %d 个文件", "Used %.1f MB in %d files")
+#define LangString_WEB_NOVEL_CACHE_KB_FMT LangPick("已使用 %.1f KB，共 %d 个文件", "Used %.1f KB in %d files")
+#define LangString_WEB_NOVEL_CACHE_EMPTY LangPick("无缓存", "No cache")
+#define LangString_WEB_NOVEL_CACHE_CLEARED LangPick("缓存已清空", "Cache cleared")
+#define LangString_WEB_NOVEL_CACHE_CLEAR_FAILED LangPick("删除缓存失败，请检查 SD 卡", "Could not clear cache. Check the SD card.")
+#define LangString_WEB_NOVEL_CACHE_MEASURE_FAILED LangPick("统计缓存失败，请检查 SD 卡", "Could not measure cache. Check the SD card.")
+#define LangString_WEB_NOVEL_CACHE_MEASURE LangPick("统计缓存", "Measure cache")
+#define LangString_WEB_NOVEL_CACHE_CLEAR LangPick("删除缓存", "Clear cache")
+#define LangString_WEB_NOVEL_FAVORITES_INVALID LangPick("收藏夹响应格式错误", "Unexpected favorites data")
+#define LangString_WEB_NOVEL_FOLDER_ID_MISSING LangPick("收藏夹标识缺失", "Favorite folder has no id")
+#define LangString_WEB_NOVEL_FOLDER_UNNAMED LangPick("收藏夹", "Favorites")
+#define LangString_WEB_NOVEL_NOVELS_INVALID LangPick("小说列表响应格式错误", "Unexpected novel list data")
+#define LangString_WEB_NOVEL_TOC_INVALID LangPick("小说目录响应格式错误", "Unexpected chapter list data")
+#define LangString_WEB_NOVEL_LOGIN_RESPONSE_INVALID LangPick("无效登录响应", "Unexpected sign-in response")
+#define LangString_WEB_NOVEL_CREDENTIALS_REQUIRED LangPick("请输入账号和密码", "Enter the account and password")
+#define LangString_WEB_NOVEL_NO_SD LangPick("请插入 SD 卡并关闭 U 盘传输", "Insert the SD card and turn off USB transfer")
+#define LangString_WEB_NOVEL_SAVE_FAILED LangPick("无法保存 SD 文件", "Could not save to the SD card")
+#define LangString_WEB_NOVEL_PROXY_INCOMPLETE LangPick("请填写 Trojan 服务器、端口和密码", "Fill in the Trojan server, port and password")
+#define LangString_WEB_NOVEL_CHAPTER_DIR_FAILED LangPick("无法创建章节目录", "Could not create the chapter work directory")
+#define LangString_WEB_NOVEL_CHAPTER_TEXT_FAILED LangPick("章节正文写入失败", "Could not write the chapter text")
+#define LangString_WEB_NOVEL_CHAPTER_SAVE_FAILED LangPick("章节写入失败，请检查 SD 卡", "Could not save the chapter. Check the SD card.")
+#define LangString_WEB_NOVEL_IMAGE_ALT LangPick("插图", "Illustration")
+#define LangString_WEB_NOVEL_IMAGE_PLACEHOLDER LangPick("[插图下载失败或格式不支持]", "[Illustration unavailable]")
+#define LangString_WEB_NOVEL_TAB_FAVORITES LangPick("收藏夹", "Favorites")
+#define LangString_WEB_NOVEL_TAB_RECENT LangPick("最近阅读", "Recent")
+#define LangString_WEB_NOVEL_NO_RECENT LangPick("暂无最近阅读", "No recent novels")
+#define LangString_WEB_NOVEL_NOVELS_HEADING LangPick("收藏小说", "Novels")
+#define LangString_WEB_NOVEL_TOC_HEADING LangPick("小说目录", "Chapters")
+#define LangString_WEB_NOVEL_SETTINGS_HEADING_FMT LangPick("%s 设置", "%s settings")
+#define LangString_WEB_NOVEL_LOGIN_HEADING LangPick("手机登录", "Phone sign-in")
+#define LangString_WEB_NOVEL_LOGIN_HINT LangPick("手机与设备连接同一 Wi-Fi", "Connect your phone to the same Wi-Fi")
+#define LangString_WEB_NOVEL_LOADING_FOLDERS LangPick("正在读取收藏夹…", "Loading favorites…")
+#define LangString_WEB_NOVEL_LOADING_NOVELS LangPick("正在读取小说…", "Loading novels…")
+#define LangString_WEB_NOVEL_LOADING_TOC LangPick("正在读取目录…", "Loading chapters…")
+#define LangString_WEB_NOVEL_LOADING_CHAPTER LangPick("正在下载章节…", "Downloading chapter…")
+#define LangString_WEB_NOVEL_FIRST_CHAPTER LangPick("已是第一章", "This is the first chapter")
+#define LangString_WEB_NOVEL_LAST_CHAPTER LangPick("已是最新章节", "This is the latest chapter")
+#define LangString_WEB_NOVEL_STARTING_PORTAL LangPick("正在启动手机登录页…", "Starting the phone sign-in page…")
+#define LangString_WEB_NOVEL_PORTAL_READY LangPick("请配置代理并登录", "Set up the proxy, then sign in")
+#define LangString_WEB_NOVEL_PORTAL_PROCESSING LangPick("正在处理，请稍候…", "Processing, please wait…")
+#define LangString_WEB_NOVEL_PORTAL_BUSY LangPick("设备忙，请稍后重试", "Device is busy, please try again")
+#define LangString_WEB_NOVEL_PORTAL_CLOSED LangPick("登录页面已关闭，请重新扫码", "The sign-in page closed. Scan again.")
+#define LangString_WEB_NOVEL_PORTAL_FAILED LangPick("登录服务启动失败，请重试", "Could not start the sign-in page. Try again.")
+#define LangString_WEB_NOVEL_SETTING_SAVE_FAILED LangPick("设置保存失败", "Could not save the setting")
+#define LangString_WEB_NOVEL_LOGOUT_DONE LangPick("已退出登录", "Logged out")
+#define LangString_WEB_NOVEL_LOGOUT_FAILED LangPick("退出登录保存失败", "Could not save the logout")
+#define LangString_WEB_NOVEL_QUEUE_FULL LangPick("工作队列已满，请稍后重试", "Busy, try again later")
+#define LangString_WEB_NOVEL_QUEUE_CREATE_FAILED LangPick("无法创建工作队列", "Could not create the work queue")
+#define LangString_WEB_NOVEL_WORKER_FAILED LangPick("无法启动后台任务", "Could not start the background task")
+#define LangString_WEB_NOVEL_SD_BUSY LangPick("SD 卡正在切换或待机，请稍后重试", "The SD card is busy. Try again.")
+#define LangString_WEB_NOVEL_IMAGE_WRITE_FAILED LangPick("章节插图写入失败，请检查 SD 卡", "Could not write chapter image. Check the SD card.")
+#define LangString_WEB_NOVEL_HTTP_INVALID_REQUEST LangPick("无效 HTTP 请求", "Invalid HTTP request")
+#define LangString_WEB_NOVEL_HTTP_UNSUPPORTED_METHOD LangPick("不支持的 HTTP 方法", "Unsupported HTTP method")
+#define LangString_WEB_NOVEL_HTTP_RESPONSE_TOO_LARGE LangPick("响应过大", "Response too large")
+#define LangString_WEB_NOVEL_HTTP_PROTOCOL_ERROR LangPick("协议错误或响应不完整", "Protocol error or incomplete response")
+#define LangString_WEB_NOVEL_CONNECTION_FAILED_FMT LangPick("连接失败：%d", "Connection failed: %d")
+#define LangString_WEB_NOVEL_LOGIN_FAILED_FMT LangPick("登录失败：%d", "Login failed: %d")
+#define LangString_WEB_NOVEL_REQUEST_FAILED_FMT LangPick("请求失败：%d", "Request failed: %d")
+#define LangString_WEB_NOVEL_CANCELLED LangPick("操作已取消", "Operation cancelled")
+#define LangString_WEB_NOVEL_NETWORK_NOT_READY LangPick("Wi-Fi 尚未连接，请检查网络", "Wi-Fi is not connected. Check the network.")
+#define LangString_WEB_NOVEL_LOGIN_EXPIRED LangPick("登录已失效，请扫码登录", "Session expired. Scan the code to log in.")
+#define LangString_WEB_NOVEL_OFFLINE_CACHE LangPick("（显示离线缓存）", " (showing offline cache)")
+#define LangString_WEB_NOVEL_CONFLICT_TITLE LangPick("阅读进度冲突", "Reading progress conflict")
+#define LangString_WEB_NOVEL_CONFLICT_LOCAL_FMT LangPick("使用本机：%s", "Keep local: %s")
+#define LangString_WEB_NOVEL_CONFLICT_REMOTE_FMT LangPick("使用云端：%s", "Use cloud: %s")
+#define LangString_WEB_NOVEL_CONFLICT_CANCEL LangPick("暂不处理", "Decide later")
+#define LangString_WEB_NOVEL_SYNC_SYNCED LangPick("已为最新", "Synced")
+#define LangString_WEB_NOVEL_SYNC_SYNCING LangPick("正在同步", "Syncing")
+#define LangString_WEB_NOVEL_SYNC_PENDING LangPick("待同步", "Pending")
+#define LangString_WEB_NOVEL_SYNC_CONFLICT LangPick("有冲突", "Conflict")
 
-extern const char* LangString_NOVALPIE_UNGROUPED;
-extern const char* LangString_NOVALPIE_CAPTCHA_REQUIRED;
-extern const char* LangString_NOVALPIE_ROUTE_BLOCKED;
-extern const char* LangString_NOVALPIE_READER_SESSION_DENIED;
-extern const char* LangString_NOVALPIE_SESSION_IMPORT_HINT;
+#define LangString_NOVELIA_NOVEL_ID_MISSING LangPick("小说标识缺失", "Novel has no id")
+#define LangString_NOVELIA_TRANSLATION_UNSUPPORTED LangPick("不支持的翻译", "Unsupported translation")
+#define LangString_NOVELIA_TRANSLATION_UNAVAILABLE LangPick("所选翻译尚不可用，请切换翻译", "This translation is not available yet")
+#define LangString_NOVELIA_TRANSLATION_AVAILABLE_FMT LangPick("所选翻译尚不可用，可切换为：%s", "This translation is not available. Choose: %s")
+#define LangString_NOVELIA_TRANSLATION_SOURCE LangPick("原文", "Original")
+
+#define LangString_NOVALPIE_UNGROUPED LangPick("未分组", "Ungrouped")
+#define LangString_NOVALPIE_CAPTCHA_REQUIRED LangPick("请完成人机验证", "Complete the verification")
+#define LangString_NOVALPIE_ROUTE_BLOCKED \
+    LangPick("Novalpie 拒绝了当前网络的请求，请检查代理设置（403）", \
+             "Novalpie rejected this network route. Check proxy settings (403).")
+#define LangString_NOVALPIE_READER_SESSION_DENIED LangPick("Novalpie 拒绝发放阅读会话", "Novalpie denied the reading session")
+#define LangString_NOVALPIE_SESSION_IMPORT_HINT \
+    LangPick("在电脑打开 Novalpie 的开发者工具，进入「应用 → 本地存储 → https://novalpie.cc」，复制 auth_token 的值。", \
+             "Open Novalpie DevTools on desktop, go to Application -> Local Storage -> https://novalpie.cc, and copy auth_token.")

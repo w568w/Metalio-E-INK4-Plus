@@ -1,7 +1,7 @@
 #include "web_novel_ui.h"
 #include "assets/lang_web_novel.h"
 #include "ui/common/drawing/font/ui_fonts.h"
-#include "ui/apps/settings/settings_common.h"
+#include "ui/common/widgets/screen_options.h"
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/widgets/ui_qrcode.h"
 #include "ui/common/drawing/ui_scale.h"
@@ -63,7 +63,8 @@ void FitLeft(lv_obj_t* label, int width, int height, const lv_font_t* font = nul
 }
 void ActionClicked(lv_event_t* event) {
     auto action = *static_cast<Action*>(lv_event_get_user_data(event));
-    action();
+    if (action)
+        action();
 }
 void ActionDeleted(lv_event_t* event) {
     delete static_cast<Action*>(lv_event_get_user_data(event));

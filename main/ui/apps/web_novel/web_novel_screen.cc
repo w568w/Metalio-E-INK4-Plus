@@ -1,14 +1,18 @@
 #include "web_novel_screen.h"
-#include "web_novel_worker.h"
-#include "web_novel_service.h"
-#include "web_novel_download.h"
-#include "web_novel_cache.h"
-#include "web_novel_portal.h"
+#include "business/web_novel/chapter_epub.h"
+#include "business/web_novel/novalpie_site.h"
+#include "business/web_novel/novelia_site.h"
+#include "business/web_novel/web_novel_portal.h"
+#include "business/web_novel/web_novel_service.h"
 #include "web_novel_ui.h"
 #include "assets/lang_web_novel.h"
 #include "assets/lang_reader.h"
+#include "assets/lang_screen.h"
+#include "boards/common/board/board.h"
+#include "boards/common/storage/sd_access.h"
+#include "infra/tasks/task_create.h"
+#include "sysmgmt/power/policy/power_policy.h"
 #include "ui/apps/book/book_external.h"
-#include "ui/apps/book/book_screen.h"
 #include "ui/common/widgets/screen_common.h"
 #include "ui/common/runtime/screen_common_nav.h"
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
@@ -17,15 +21,21 @@
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
 
-#include <esp_timer.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <new>
 #include <sys/stat.h>
 #include <tuple>
 #include <unistd.h>
@@ -35,6 +45,157 @@ using namespace web_novel;
 using View = web_novel::ui::View;
 using SyncStatus = web_novel::ui::SyncStatus;
 using CatalogKey = std::tuple<std::string, std::string, int>;
+
+enum class SiteIndex : size_t { Novelia = 0, Novalpie = 1, Count = 2 };
+struct SiteMeta {
+    SiteIndex index;
+    const char* id;
+    const char* app_name;
+    lv_obj_t* (*factory)();
+};
+using Action = std::function<void()>;
+using Job = std::function<void(Service&)>;
+
+struct Worker {
+    struct Work {
+        Job run;
+        bool needs_sd = true;
+        bool cancellable = true;
+        unsigned generation = 0;
+        SiteIndex site = SiteIndex::Novelia;
+    };
+    static constexpr size_t kQueueDepth = 8;
+    static constexpr unsigned kStackBytes = 16384;
+
+    std::atomic<SiteIndex> site{SiteIndex::Novelia};
+    QueueHandle_t jobs = nullptr;
+    std::atomic<unsigned> epoch{0};
+    std::function<void(unsigned, std::string)> on_sd_error;
+    std::array<std::unique_ptr<Service>, static_cast<size_t>(SiteIndex::Count)> services;
+    std::array<SiteMeta, static_cast<size_t>(SiteIndex::Count)> metas{};
+
+    void InitSites() {
+        if (services[0])
+            return;
+        services[static_cast<size_t>(SiteIndex::Novelia)] = std::make_unique<NoveliaService>();
+        services[static_cast<size_t>(SiteIndex::Novalpie)] = std::make_unique<NovalpieService>();
+        const std::array<lv_obj_t* (*)(), static_cast<size_t>(SiteIndex::Count)> factories = {
+            WebNovelScreen::CreateNovelia,
+            WebNovelScreen::CreateNovalpie,
+        };
+        for (size_t i = 0; i < services.size(); ++i) {
+            auto& service = *services[i];
+            service.network_ready = [] { return Board::GetInstance().EnsureNetworkReady(); };
+            service.network_present = [] { return Board::GetInstance().IsNetworkReady(); };
+            metas[i] = {static_cast<SiteIndex>(i), service.SiteId(), service.AppName(), factories[i]};
+        }
+    }
+    bool Start(std::function<void(unsigned, std::string)> sd_error_cb, std::string& out_error) {
+        InitSites();
+        if (jobs)
+            return true;
+        on_sd_error = std::move(sd_error_cb);
+        jobs = xQueueCreate(kQueueDepth, sizeof(Work*));
+        if (!jobs) {
+            out_error = LangString_WEB_NOVEL_QUEUE_CREATE_FAILED;
+            return false;
+        }
+        auto created = FirmwareCreateTask(
+            [](void* arg) {
+                auto& self = *static_cast<Worker*>(arg);
+                Work* work;
+                while (xQueueReceive(self.jobs, &work, portMAX_DELAY) == pdTRUE) {
+                    {
+                        PowerNeedHold power(PowerNeed::ForegroundNetwork);
+                        auto& service = *self.services[static_cast<size_t>(work->site)];
+                        const unsigned job_epoch = work->generation;
+                        if (work->cancellable)
+                            service.cancelled = [&self, job_epoch] { return job_epoch != self.epoch.load(); };
+                        else
+                            service.cancelled = {};
+                        try {
+                            if (!work->needs_sd) {
+                                if (!work->cancellable || !service.cancelled())
+                                    work->run(service);
+                            } else if (!work->cancellable || !service.cancelled()) {
+                                SdAccessTransaction sd;
+                                if (sd && service.Init()) {
+                                    if (!work->cancellable || !service.cancelled())
+                                        work->run(service);
+                                } else if (work->cancellable && self.on_sd_error) {
+                                    self.on_sd_error(job_epoch, sd ? service.error : LangString_WEB_NOVEL_SD_BUSY);
+                                }
+                            }
+                        } catch (const std::bad_alloc&) {
+                            ESP_LOGE("WebNovel", "worker out of memory");
+                            if (work->cancellable && self.on_sd_error)
+                                self.on_sd_error(job_epoch, LangString_COMMON_MEMORY_RETRY);
+                        }
+                    }
+                    delete work;
+                }
+                vTaskDelete(nullptr);
+            },
+            "web_novel", kStackBytes, this, 2, nullptr, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (created != pdPASS) {
+            vQueueDelete(jobs);
+            jobs = nullptr;
+            out_error = LangString_WEB_NOVEL_WORKER_FAILED;
+            return false;
+        }
+        return true;
+    }
+    bool Running() const { return jobs != nullptr; }
+    unsigned Epoch() const { return epoch.load(); }
+    unsigned BumpEpoch() { return ++epoch; }
+    SiteIndex ActiveSite() const { return site.load(); }
+    void SetActiveSite(SiteIndex next) { site.store(next); }
+    bool TrySubmit(Job action, SiteIndex target, bool needs_sd = true, bool cancellable = true) {
+        if (!jobs)
+            return false;
+        auto* work = new Work{std::move(action), needs_sd, cancellable, epoch.load(), target};
+        if (xQueueSend(jobs, &work, 0) == pdTRUE)
+            return true;
+        delete work;
+        return false;
+    }
+    static void PostToUi(Action action) {
+        auto* callback = new Action(std::move(action));
+        if (!ScreenLvAsync(
+                [](void* context) {
+                    std::unique_ptr<Action> cb(static_cast<Action*>(context));
+                    (*cb)();
+                },
+                callback)) {
+            delete callback;
+            ESP_LOGE("WebNovel", "UI callback dropped: adapter unavailable or queue full");
+        }
+    }
+    const SiteMeta& SiteInfo(SiteIndex index) {
+        InitSites();
+        return metas[static_cast<size_t>(index)];
+    }
+    std::vector<Choice> TranslationChoices(SiteIndex index) {
+        InitSites();
+        return services[static_cast<size_t>(index)]->TranslationChoices();
+    }
+    const SiteMeta* FindSiteById(const std::string& id) {
+        InitSites();
+        for (const auto& meta : metas)
+            if (id == meta.id)
+                return &meta;
+        return nullptr;
+    }
+    const SiteMeta* FindSiteByChapterPath(const std::string& path) {
+        InitSites();
+        for (size_t i = 0; i < services.size(); ++i) {
+            const std::string prefix = services[i]->Root() + "/chapters/";
+            if (path.rfind(prefix, 0) == 0)
+                return &metas[i];
+        }
+        return nullptr;
+    }
+};
 
 struct ViewState {
     View view = View::Folders;
@@ -130,6 +291,7 @@ void StopLogin() {
     Submit([](Service&) { StopPortal(); }, /*needs_sd=*/false, /*cancellable=*/false);
 }
 void CancelPendingWork() {
+    ScreenDismissChoiceDialog();
     state.worker.BumpEpoch();
     state.ui.busy = false;
     if (state.ui.sync_status == SyncStatus::Syncing)
@@ -432,7 +594,7 @@ void OpenChapter(int index, StartAt start, std::string cached_path) {
         return;
     state.ui.busy = true;
     state.ui.message = LangString_WEB_NOVEL_LOADING_CHAPTER;
-    if (BookScreen::IsReadScreenActive())
+    if (BookExternalIsActive())
         ScreenShowToast(state.ui.message.c_str());
     Repaint();
     const unsigned generation = state.worker.BumpEpoch();
@@ -445,7 +607,7 @@ void OpenChapter(int index, StartAt start, std::string cached_path) {
         if (!cached_path.empty() && access(cached_path.c_str(), R_OK) != 0)
             result.error = LangString_BOOK_OPEN_FAILED_IO;
         Complete(generation, [result, book, chapter, translation, index, start, active_site] {
-            if ((!state.root || lv_screen_active() != state.root) && !BookScreen::IsReadScreenActive())
+            if ((!state.root || lv_screen_active() != state.root) && !BookExternalIsActive())
                 return;
             if (!result.error.empty()) {
                 state.ui.message = result.error;
@@ -457,7 +619,7 @@ void OpenChapter(int index, StartAt start, std::string cached_path) {
                     state.ui.message =
                         Format(LangString_NOVELIA_TRANSLATION_AVAILABLE_FMT, names.c_str());
                 }
-                if (BookScreen::IsReadScreenActive())
+                if (BookExternalIsActive())
                     ScreenShowToast(state.ui.message.c_str());
                 return;
             }
@@ -466,10 +628,10 @@ void OpenChapter(int index, StartAt start, std::string cached_path) {
             HostToc host_toc;
             host_toc.toc = state.ui.reader_toc;
             host_toc.index = index;
-            host_toc.open = [](int target) {
+            host_toc.open = [](int target, StartAt open_at) {
                 if (state.ui.busy)
                     return false;
-                OpenChapter(target, StartAt::First);
+                OpenChapter(target, open_at);
                 return state.ui.busy;
             };
             request.host_toc = host_toc;
@@ -490,21 +652,9 @@ void OpenChapter(int index, StartAt start, std::string cached_path) {
             Set(context.get(), "username", state.ui.username);
             request.boot_context = Encode(context.get());
             request.suspending = CancelPendingWork;
-            request.returning = [] {
-                state.worker.BumpEpoch();
-                state.ui.busy = false;
-                state.ui.message.clear();
-            };
-            request.adjacent = [host_toc](int direction) {
-                const int next = host_toc.Adjacent(direction);
-                if (next < 0) {
-                    ScreenShowToast(direction > 0 ? LangString_WEB_NOVEL_LAST_CHAPTER
-                                                  : LangString_WEB_NOVEL_FIRST_CHAPTER);
-                    return true;
-                }
-                if (!state.ui.busy)
-                    OpenChapter(next, direction > 0 ? StartAt::First : StartAt::Last);
-                return true;
+            request.on_boundary = [](int direction) {
+                ScreenShowToast(direction > 0 ? LangString_WEB_NOVEL_LAST_CHAPTER
+                                              : LangString_WEB_NOVEL_FIRST_CHAPTER);
             };
             request.opened = [book, chapter, translation, index, host_toc] {
                 state.ui.last_chapter = chapter.id;
@@ -526,7 +676,7 @@ void OpenChapter(int index, StartAt start, std::string cached_path) {
                             ESP_LOGW("WebNovel", "reading progress: %s", error.c_str());
                             if (error == LangString_WEB_NOVEL_LOGIN_EXPIRED)
                                 Worker::PostToUi([error] {
-                                    if (BookScreen::IsReadScreenActive())
+                                    if (BookExternalIsActive())
                                         ScreenShowToast(error.c_str());
                                 });
                         }
@@ -685,6 +835,7 @@ void SetTranslation(std::string selected) {
     if (state.ui.busy || state.ui.view != View::Toc || selected == state.ui.mode)
         return;
     state.ui.busy = true;
+    Repaint();
     const unsigned generation = state.worker.BumpEpoch();
     Submit([selected, generation](Service& service) {
         const bool ok = service.SetTranslation(selected);
@@ -700,6 +851,7 @@ void SetPrefetch(bool enabled) {
     if (state.ui.busy || enabled == state.ui.prefetch)
         return;
     state.ui.busy = true;
+    Repaint();
     const unsigned generation = state.worker.BumpEpoch();
     Submit([generation, enabled](Service& service) {
         const bool ok = service.SetPrefetch(enabled);
@@ -745,6 +897,7 @@ void Logout() {
     if (state.ui.busy)
         return;
     state.ui.busy = true;
+    Repaint();
     const unsigned generation = state.worker.BumpEpoch();
     Submit([generation](Service& service) {
         const bool ok = service.Logout();
@@ -868,6 +1021,12 @@ void Initialize() {
     }
 }
 lv_obj_t* CreateForSite(SiteIndex site_index, bool restoring = false) {
+    BookExternalClear();
+    if (!restoring && state.ui.busy) {
+        state.worker.BumpEpoch();
+        state.ui.busy = false;
+        state.ui.message.clear();
+    }
     const bool first = !state.initialized;
     Initialize();
     if (state.worker.Running())
@@ -916,6 +1075,7 @@ lv_obj_t* CreateForSite(SiteIndex site_index, bool restoring = false) {
             if (auto* timer = static_cast<lv_timer_t*>(lv_event_get_user_data(event)))
                 lv_timer_delete(timer);
             if (lv_event_get_target(event) == state.root) {
+                ScreenDismissChoiceDialog();
                 state.root = nullptr;
                 state.content = nullptr;
                 if (state.ui.busy || state.portal_live.load())
@@ -938,10 +1098,6 @@ lv_obj_t* CreateForSite(SiteIndex site_index, bool restoring = false) {
     VkKey_AttachScreen(screen, info.id, keys);
     return screen;
 }
-
-struct BootResumeRegistrar {
-    BootResumeRegistrar() { BookExternalRegisterBootResume(WebNovelScreen::RestoreReading); }
-} boot_resume_registrar;
 } // namespace
 
 lv_obj_t* WebNovelScreen::CreateNovelia() {

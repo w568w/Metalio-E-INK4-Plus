@@ -37,9 +37,6 @@ void WarnReaderWorkersBusy(const char* where);
 /** @brief 与进百问同源：open_token 失效 worker 回调；opening 时 deferred_cleanup，避免 UAF/泄漏 */
 void ReleaseReaderSessionForLeave();
 
-/** @brief 清空返回栈时释放宿主打开请求和回调；须在 LVGL 任务调用。 */
-void ClearReaderHost();
-
 /** @brief 导航真正执行前清理当前活动阅读屏；须在 LVGL 任务调用。 */
 void ReleaseReaderForSystemHome();
 

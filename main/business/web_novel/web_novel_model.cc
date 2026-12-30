@@ -65,7 +65,7 @@ std::string Quote(const std::string& text) {
     }
     return result;
 }
-std::string EscapeXml(const std::string& text) {
+std::string EscapeXml(const std::string& text, bool newlines_to_br) {
     std::string result;
     for (char c : text) {
         switch (c) {
@@ -84,7 +84,7 @@ std::string EscapeXml(const std::string& text) {
         case '\r':
             break;
         case '\n':
-            result += "<br/>";
+            result += newlines_to_br ? "<br/>" : " ";
             break;
         default:
             if (static_cast<unsigned char>(c) >= 32 || c == '\t')

@@ -14,6 +14,8 @@
 
 namespace linux_vm {
 static_assert(sizeof(MiniRV32IMAState) <= 192);
+static_assert(alignof(MiniRV32IMAState) <= 8);
+static_assert(sizeof(kDtb) <= kRamBytes - kDtbOffset);
 
 Machine::Machine(uint8_t* ram, Io io) : ram_(ram), io_(io) {}
 

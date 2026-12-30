@@ -1,15 +1,16 @@
 #include "novalpie_site.h"
-#include "novalpie_chapter.h"
 #include "assets/lang_web_novel.h"
 #include "business/reader/html_content.h"
-#include "sd_file.h"
 
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
+#include <mbedtls/base64.h>
+#include <mbedtls/md.h>
 #include <psa/crypto.h>
 #include <string_view>
 #include <utility>
@@ -107,6 +108,10 @@ bool NovalpieService::Login(const std::string& username, const std::string& pass
     auto dialer = MakeDialer();
     auto response = proxy_transport::Request(*dialer, "POST", std::string(kApi) + "/sessions", Encode(body.get()),
                                              {{"Content-Type", "application/json"}});
+    if (cancelled && cancelled()) {
+        error = LangString_WEB_NOVEL_CANCELLED;
+        return false;
+    }
     auto reply = Parse(response.body);
     if (response.error_code || response.status != 200 || !cJSON_IsTrue(Field(reply.get(), "success"))) {
         error = response.error_code ? ApiError(response) : Text(reply.get(), "message");
@@ -127,6 +132,10 @@ bool NovalpieService::ImportSession(const std::string& token) {
     auto dialer = MakeDialer();
     auto response = proxy_transport::Request(*dialer, "GET", std::string(kApi) + "/users/me", {},
                                              {{"Authorization", "Bearer " + token}});
+    if (cancelled && cancelled()) {
+        error = LangString_WEB_NOVEL_CANCELLED;
+        return false;
+    }
     auto user = Parse(response.body);
     auto name = Text(user.get(), "username");
     if (response.error_code || response.status != 200 || name.empty()) {
@@ -153,6 +162,10 @@ bool NovalpieService::TestProxy(const cJSON* input) {
     if (!dialer)
         return false;
     auto response = Request(*dialer, "GET", std::string(kApi) + "/sessions/current");
+    if (cancelled && cancelled()) {
+        error = LangString_WEB_NOVEL_CANCELLED;
+        return false;
+    }
     if (response.error_code || response.status != 200) {
         error = !response.error_code && response.status == 403 ? LangString_NOVALPIE_ROUTE_BLOCKED
                                                                : ApiError(response);
@@ -235,8 +248,10 @@ bool NovalpieService::SaveSession(const std::string& token, const std::string& n
         error = LangString_WEB_NOVEL_LOGIN_RESPONSE_INVALID;
         return false;
     }
-    if (cancelled && cancelled())
+    if (cancelled && cancelled()) {
+        error = LangString_WEB_NOVEL_CANCELLED;
         return false;
+    }
     const bool ok = UpdateConfig([&](cJSON* cfg) {
         Set(cfg, "token", token);
         Set(cfg, "username", name);
@@ -246,8 +261,10 @@ bool NovalpieService::SaveSession(const std::string& token, const std::string& n
     return ok;
 }
 CatalogPage NovalpieService::Bookshelf(const std::string* folder, int page, int page_size, FetchPolicy policy) {
-    auto data = Fetch("/v2/users/me/bookshelf", "bookshelf", policy);
     CatalogPage result;
+    if (folder && page_size <= 0)
+        return result;
+    auto data = Fetch("/v2/users/me/bookshelf", "bookshelf", policy);
     result.error = std::move(data.error);
     const auto* shelf = Field(Field(data.json.get(), "data"), "bookshelf");
     if (!cJSON_IsArray(shelf)) {
@@ -324,9 +341,6 @@ Directory NovalpieService::LoadDirectory(const Item& book, FetchPolicy policy) {
         }
     }
     return result;
-}
-std::string NovalpieService::ProgressPath(const Item& novel) const {
-    return AccountRoot() + "/progress/" + sd_file::Key(novel.id) + ".json";
 }
 PushStatus NovalpieService::PushRemoteProgress(const Item& novel, const std::string& chapter_id, bool wait_for_network) {
     if (!IsValidNumericId(novel.id) || !IsValidNumericId(chapter_id)) {
@@ -411,7 +425,7 @@ std::string NovalpieService::ChapterContent(const Item& chapter) {
 bool NovalpieService::PrepareChapter(const Item& novel, const Item& chapter, const std::string&,
                                      std::string& cache_root, std::string& epub_filename,
                                      std::string&) const {
-    cache_root = Root() + "/chapters/" + sd_file::Key(Username() + "/" + novel.id + "/" + chapter.id);
+    cache_root = Root() + "/chapters/" + HashKey(Username() + "/" + novel.id + "/" + chapter.id);
     epub_filename = "default.epub";
     return true;
 }
@@ -426,8 +440,13 @@ bool NovalpieService::WriteChapterBody(const Item&, const Item& chapter, const s
     HtmlBlockParser parser("", [&](ContentBlock&& block) {
         if (writer.cancelled())
             return false;
-        if (block.kind == ContentKind::kImage)
-            return writer.embed_image(block.image_href);
+        if (block.kind == ContentKind::kImage) {
+            if (block.image_href.rfind("//", 0) == 0)
+                return writer.embed_image("https:" + block.image_href);
+            if (block.image_href.rfind("https://", 0) == 0)
+                return writer.embed_image(block.image_href);
+            return true;
+        }
         return (block.continuation || writer.append_xml("<p>")) && writer.append_xml(EscapeXml(block.text)) &&
                (block.continues || writer.append_xml("</p>"));
     });
@@ -449,5 +468,104 @@ std::string NovalpieService::ImageUrl(const std::string& url) const {
 std::string NovalpieService::NovelAuthors(const Item& novel) {
     auto detail = ReadSnapshot(novel.id);
     return Text(detail.get(), "authorName");
+}
+
+namespace {
+std::vector<uint8_t> Base64Decode(const std::string& text) {
+    std::vector<uint8_t> bytes(text.size() / 4 * 3 + 3);
+    size_t size = 0;
+    if (mbedtls_base64_decode(bytes.data(), bytes.size(), &size,
+                              reinterpret_cast<const uint8_t*>(text.data()), text.size()) != 0)
+        return {};
+    bytes.resize(size);
+    return bytes;
+}
+std::string PsaHexDigest(psa_algorithm_t algorithm, const std::string& input) {
+    uint8_t digest[32];
+    size_t size = 0;
+    if (psa_hash_compute(algorithm, reinterpret_cast<const uint8_t*>(input.data()), input.size(),
+                         digest, sizeof(digest), &size) != PSA_SUCCESS)
+        return {};
+    constexpr char hex[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(size * 2);
+    for (size_t i = 0; i < size; ++i) {
+        result += hex[digest[i] >> 4];
+        result += hex[digest[i] & 15];
+    }
+    return result;
+}
+} // namespace
+
+std::string SignNovalpieSession(const std::string& timestamp, const std::string& nonce) {
+    constexpr char seed[] = "X9f2m8Q5zL1p4R7t0Y3u6W2s5V8x1B4n7M0k3J6h9G2d5F8c1A4b7E0r3T6y9U2i";
+    constexpr char alphabet[] = "M9N8B7V6C5X4Z3L2K1J0HGFDSAPOIUYTREWQmnbvcxzlkjhgfdsaqwertyuiop+/";
+    constexpr char standard[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    uint64_t seconds = 0;
+    const auto end = timestamp.data() + timestamp.size();
+    const auto parsed = std::from_chars(timestamp.data(), end, seconds);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || psa_crypto_init() != PSA_SUCCESS)
+        return {};
+    const uint32_t value = static_cast<uint32_t>(seconds);
+    char rotated[8];
+    const auto hex = std::to_chars(rotated, rotated + sizeof(rotated), (value << 3) | (value >> 29), 16);
+
+    const auto fingerprint = PsaHexDigest(PSA_ALG_MD5, std::string(kNovalpieUserAgent) + timestamp + nonce);
+    const auto message = PsaHexDigest(PSA_ALG_SHA_256, fingerprint + seed + std::string(rotated, hex.ptr));
+    const auto key = PsaHexDigest(PSA_ALG_MD5, seed);
+    if (fingerprint.empty() || message.empty() || key.empty())
+        return {};
+
+    const auto* sha1 = mbedtls_md_info_from_type(MBEDTLS_MD_SHA1);
+    uint8_t mac[20];
+    if (!sha1 ||
+        mbedtls_md_hmac(sha1, reinterpret_cast<const uint8_t*>(key.data()), key.size(),
+                        reinterpret_cast<const uint8_t*>(message.data()), message.size(), mac) != 0)
+        return {};
+
+    uint8_t encoded[29];
+    size_t length = 0;
+    if (mbedtls_base64_encode(encoded, sizeof(encoded), &length, mac, sizeof(mac)) != 0)
+        return {};
+    std::string result(reinterpret_cast<const char*>(encoded), length);
+    for (char& c : result)
+        if (const char* match = std::char_traits<char>::find(standard, 64, c))
+            c = alphabet[match - standard];
+    return result;
+}
+
+std::string DecodeNovalpieChapter(const cJSON* chapter, const std::string& session_key) {
+    if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(chapter, "encrypted")))
+        return Text(chapter, "content");
+    auto session = Base64Decode(session_key);
+    auto iv = Base64Decode(Text(chapter, "iv"));
+    auto tag = Base64Decode(Text(chapter, "tag"));
+    auto body = Base64Decode(Text(chapter, "content"));
+    if (session.size() != 32 || iv.size() != 12 || tag.size() != 16 || body.empty() ||
+        psa_crypto_init() != PSA_SUCCESS)
+        return {};
+
+    uint8_t key[32];
+    size_t size = 0;
+    if (psa_hash_compute(PSA_ALG_SHA_256, session.data(), session.size(), key, sizeof(key), &size) != PSA_SUCCESS)
+        return {};
+    auto attributes = psa_key_attributes_init();
+    psa_set_key_type(&attributes, PSA_KEY_TYPE_AES);
+    psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DECRYPT);
+    psa_set_key_algorithm(&attributes, PSA_ALG_GCM);
+    mbedtls_svc_key_id_t handle{};
+    if (psa_import_key(&attributes, key, size, &handle) != PSA_SUCCESS)
+        return {};
+
+    std::string plain(body.size(), '\0');
+    body.insert(body.end(), tag.begin(), tag.end());
+    const auto status = psa_aead_decrypt(handle, PSA_ALG_GCM, iv.data(), iv.size(), nullptr, 0,
+                                         body.data(), body.size(), reinterpret_cast<uint8_t*>(plain.data()),
+                                         plain.size(), &size);
+    psa_destroy_key(handle);
+    if (status != PSA_SUCCESS)
+        return {};
+    plain.resize(size);
+    return plain;
 }
 } // namespace web_novel

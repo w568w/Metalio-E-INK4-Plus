@@ -1,16 +1,17 @@
 #include "novelia_site.h"
 #include "novalpie_site.h"
-#include "web_novel_download.h"
-#include "web_novel_cache.h"
+#include "chapter_epub.h"
 #include "assets/lang_web_novel.h"
-#include "sd_file.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
 #include <cerrno>
 #include <cstdlib>
+#include <strings.h>
 #include <string>
 #include <unistd.h>
+
+extern const char* g_test_lang;
 
 static int http_error = 0;
 static int http_status = 200;
@@ -32,7 +33,7 @@ static int scratch_commits = 0;
 namespace proxy_transport {
 std::string Response::Header(const std::string& name) const {
     for (const auto& header : headers)
-        if (header.first == name)
+        if (strcasecmp(header.first.c_str(), name.c_str()) == 0)
             return header.second;
     return {};
 }
@@ -152,14 +153,14 @@ int main(int argc, char** argv) {
     assert(!service.Save(path, "broken"));
     assert(service.Read(path) == "two");
     fail_install = false;
-    assert(rename(path.c_str(), (path + ".previous").c_str()) == 0);
+    assert(rename(path.c_str(), (path + ".backup").c_str()) == 0);
     assert(service.Read(path) == "two");
     assert(service.Save(path, "three"));
     assert(service.Read(path) == "three");
-    assert(access((path + ".previous").c_str(), F_OK) != 0);
+    assert(access((path + ".backup").c_str(), F_OK) != 0);
     int network_attempts = 0;
     service.network_ready = [&] { ++network_attempts; return false; };
-    const auto snapshot = service.AccountRoot() + "/snapshots/" + sd_file::Key("favorites-page") + ".json";
+    const auto snapshot = service.AccountRoot() + "/snapshots/" + web_novel::HashKey("favorites-page") + ".json";
     assert(service.Save(snapshot, R"({"items":[{"title":"cached page"}]})"));
     service.error = "previous command error";
     auto cached = service.Fetch("/unused", "favorites-page", web_novel::FetchPolicy::PreferCache);
@@ -221,9 +222,10 @@ int main(int argc, char** argv) {
 
     service.network_ready = [] { return true; };
     http_error = -EMSGSIZE;
-    assert(!service.TestProxy() && service.error == LangString_WEB_NOVEL_HTTP_RESPONSE_TOO_LARGE);
-    LangString_WEB_NOVEL_HTTP_RESPONSE_TOO_LARGE = "响应过大";
+    assert(!service.TestProxy() && service.error == "Response too large");
+    g_test_lang = "zh-CN";
     assert(!service.TestProxy() && service.error == "响应过大");
+    g_test_lang = "en-US";
     http_error = -ECONNRESET;
     assert(!service.TestProxy() && service.error == "Connection failed: " + std::to_string(-ECONNRESET));
     http_error = 0;
@@ -235,7 +237,7 @@ int main(int argc, char** argv) {
 
     web_novel::Item book{"syosetu/n1", "cached book", false};
     web_novel::Item chapter{"1", "chapter", false};
-    const auto directory = service.Root() + "/chapters/" + sd_file::Key(book.id + "/" + chapter.id);
+    const auto directory = service.Root() + "/chapters/" + web_novel::HashKey(book.id + "/" + chapter.id);
     const auto epub = service.Read(argv[2]);
     assert(!epub.empty() && service.Save(directory + "/sakura.epub", epub));
     assert(service.Save(directory + "/work/image0.png.previous", "interrupted image"));
@@ -261,7 +263,7 @@ int main(int argc, char** argv) {
     assert(scratch_commits == 0);
     const auto illustrated_epub = service.Read(illustrated_result.path);
     assert(illustrated_epub.find("image64.png") != std::string::npos);
-    assert(access((service.Root() + "/chapters/" + sd_file::Key(book.id + "/2") + "/work").c_str(), F_OK) != 0);
+    assert(access((service.Root() + "/chapters/" + web_novel::HashKey(book.id + "/2") + "/work").c_str(), F_OK) != 0);
     image_body.clear();
     chapter_body = R"({"sakuraParagraphs":["<图片>https://images.example/empty"]})";
     auto empty_image = web_novel::Download(service, book, {"3", "empty image", false}, "sakura");

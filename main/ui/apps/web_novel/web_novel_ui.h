@@ -1,5 +1,5 @@
 #pragma once
-#include "web_novel_model.h"
+#include "business/web_novel/web_novel_model.h"
 #include <lvgl.h>
 #include <functional>
 

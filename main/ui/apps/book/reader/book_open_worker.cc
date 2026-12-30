@@ -222,13 +222,7 @@ void LeaveReaderToLibraryAsync(void* /*user_data*/) {
     if (Book_State().reader.read_scr != lv_screen_active()) {
         return;
     }
-    auto& reader = Book_State().reader;
-    if (reader.HasHost()) {
-        auto returning = std::move(reader.launch.returning);
-        reader.ClearHost();
-        if (returning) {
-            returning();
-        }
+    if (Book_State().reader.HasHost()) {
         ScreenNavigateBack();
         return;
     }

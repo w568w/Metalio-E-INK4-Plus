@@ -1,16 +1,45 @@
 #include "web_novel_service.h"
 #include "assets/lang_web_novel.h"
 #include "assets/lang_screen.h"
-#include "sd_file.h"
-#include "sd_paths.h"
+#include "infra/storage/file_write.h"
+#include "infra/storage/sd_paths.h"
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
+#include <dirent.h>
+#include <mbedtls/md.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 #ifdef ESP_PLATFORM
 #include <esp_log.h>
 #endif
 
 namespace web_novel {
+std::string HashKey(const std::string& value) {
+    unsigned char digest[32];
+    const auto* algorithm = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    if (!algorithm ||
+        mbedtls_md(algorithm, reinterpret_cast<const unsigned char*>(value.data()), value.size(), digest)) {
+        return {};
+    }
+    constexpr char hex[] = "0123456789abcdef";
+    std::string key(64, '0');
+    for (size_t i = 0; i < sizeof(digest); ++i) {
+        key[2 * i] = hex[digest[i] >> 4];
+        key[2 * i + 1] = hex[digest[i] & 15];
+    }
+    return key;
+}
+bool EnsureDir(const std::string& directory) {
+    for (size_t i = 1; i <= directory.size(); ++i) {
+        if (i != directory.size() && directory[i] != '/')
+            continue;
+        if (!SdEnsureDir(directory.substr(0, i).c_str()))
+            return false;
+    }
+    return !directory.empty();
+}
 namespace {
 constexpr const char* kProxyKeys[] = {"server", "port", "sni", "proxy_password", "proxy_enabled", "skip_cert_verify"};
 constexpr const char* kLegacyNoveliaConfig = SD_APP_ROOT "/novelia/config.json";
@@ -56,7 +85,7 @@ std::string Service::ApiError(const proxy_transport::Response& response) {
     return Format(LangString_WEB_NOVEL_REQUEST_FAILED_FMT, response.status);
 }
 std::string Service::AccountRoot() const {
-    return Root() + "/accounts/" + sd_file::Key(Username());
+    return Root() + "/accounts/" + HashKey(Username());
 }
 std::string Service::RecentPath() const {
     return AccountRoot() + "/recent.json";
@@ -105,7 +134,7 @@ bool Service::RecordRecent(const Item& novel, const Item& chapter) {
     return Save(RecentPath(), Encode(array.get()));
 }
 bool Service::Init() {
-    if (!sd_file::EnsurePath(Root())) {
+    if (!EnsureDir(Root())) {
         error = LangString_WEB_NOVEL_NO_SD;
         return false;
     }
@@ -130,7 +159,7 @@ bool Service::Init() {
 std::string Service::Read(const std::string& path) {
     FILE* file = std::fopen(path.c_str(), "rb");
     if (!file)
-        file = std::fopen((path + ".previous").c_str(), "rb");
+        file = std::fopen((path + ".backup").c_str(), "rb");
     if (!file)
         return {};
     std::string data;
@@ -150,21 +179,10 @@ std::string Service::Read(const std::string& path) {
     return data;
 }
 bool Service::Write(const std::string& path, const std::string& text) const {
-    const auto backup = path + ".previous";
-    const auto result = sd_file::WriteFile(path, backup, text.data(), text.size());
-    if (result.Ok()) {
-        if (std::remove(backup.c_str()) != 0 && errno != ENOENT) {
-#ifdef ESP_PLATFORM
-            ESP_LOGW("WebNovel", "saved; backup cleanup failed errno=%d", errno);
-#endif
-        }
-        return true;
-    }
-#ifdef ESP_PLATFORM
-    ESP_LOGE("WebNovel", "save failed: %s errno=%d restore_errno=%d",
-             result.stage, result.error, result.rollback_error);
-#endif
-    return false;
+    const auto slash = path.find_last_of('/');
+    if (slash == std::string::npos || slash == 0 || !EnsureDir(path.substr(0, slash)))
+        return false;
+    return WriteFileAtomic(path.c_str(), reinterpret_cast<const uint8_t*>(text.data()), text.size());
 }
 bool Service::Save(const std::string& path, const std::string& text) {
     if (Write(path, text))
@@ -177,6 +195,8 @@ bool Service::Persist() {
 }
 bool Service::UpdateConfig(const std::function<void(cJSON*)>& mutate) {
     auto old = Json(cJSON_Duplicate(config.get(), true), cJSON_Delete);
+    if (!old)
+        return false;
     mutate(config.get());
     if (Persist())
         return true;
@@ -184,7 +204,7 @@ bool Service::UpdateConfig(const std::function<void(cJSON*)>& mutate) {
     return false;
 }
 bool Service::PersistProxy() {
-    if (!sd_file::EnsurePath(SD_APP_ROOT "/web_novel")) {
+    if (!EnsureDir(SD_APP_ROOT "/web_novel")) {
         error = LangString_WEB_NOVEL_SAVE_FAILED;
         return false;
     }
@@ -195,9 +215,11 @@ std::unique_ptr<proxy_transport::Dialer> Service::Dialer(const cJSON* cfg) {
     if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cfg, "proxy_enabled")))
         return direct;
     proxy_transport::TrojanOptions options;
-    options.server = {
-        Text(cfg, "server"),
-        static_cast<uint16_t>(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(cfg, "port")))};
+    const double raw_port = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(cfg, "port"));
+    const uint16_t port = (std::isfinite(raw_port) && raw_port >= 1.0 && raw_port <= 65535.0)
+                              ? static_cast<uint16_t>(raw_port)
+                              : 0;
+    options.server = {Text(cfg, "server"), port};
     options.password = Text(cfg, "proxy_password");
     options.tls.server_name = Text(cfg, "sni");
     options.tls.verify_certificate =
@@ -283,7 +305,7 @@ bool Service::Logout() {
     });
 }
 std::string Service::ReadSnapshotRaw(const std::string& cache_key) {
-    return Read(AccountRoot() + "/snapshots/" + sd_file::Key(cache_key) + ".json");
+    return Read(AccountRoot() + "/snapshots/" + HashKey(cache_key) + ".json");
 }
 Json Service::ReadSnapshot(const std::string& cache_key) {
     return Parse(ReadSnapshotRaw(cache_key));
@@ -300,7 +322,7 @@ Fetched Service::Fetch(const std::string& path, const std::string& cache_key, Fe
 }
 FetchedStream Service::FetchRaw(const std::string& path, const std::string& cache_key, FetchPolicy policy,
                                 const std::function<bool(const std::string&)>& accept) {
-    auto cache = AccountRoot() + "/snapshots/" + sd_file::Key(cache_key) + ".json";
+    auto cache = AccountRoot() + "/snapshots/" + HashKey(cache_key) + ".json";
     if (policy == FetchPolicy::PreferCache) {
         auto saved = Read(cache);
         if (!saved.empty() && accept(saved)) {
@@ -375,10 +397,13 @@ bool Service::SetPrefetch(bool enabled) {
     });
 }
 std::string Service::ProgressPath(const Item& novel) const {
-    return Root() + "/progress/" + sd_file::Key(novel.id) + ".json";
+    return AccountRoot() + "/progress/" + HashKey(novel.id) + ".json";
 }
 std::string Service::Last(const Item& novel) {
-    return Read(ProgressPath(novel));
+    auto text = Read(ProgressPath(novel));
+    if (text.empty())
+        text = Read(Root() + "/progress/" + HashKey(novel.id) + ".json");
+    return text;
 }
 ProgressState Service::LoadProgress(const Item& novel) {
     auto saved = Parse(Last(novel));
@@ -470,4 +495,94 @@ FormResult ApplyForm(const cJSON* input, Service& service) {
         result.message = service.error.empty() ? LangString_WEB_NOVEL_FORM_INVALID : service.error;
     return result;
 }
+
+namespace {
+template <typename Visitor>
+void CacheEntries(const std::string& path, CacheUsage& usage, Visitor visit) {
+    DIR* directory = opendir(path.c_str());
+    if (!directory) {
+        if (errno != ENOENT)
+            usage.ok = false;
+        return;
+    }
+    for (;;) {
+        errno = 0;
+        auto* entry = readdir(directory);
+        if (!entry) {
+            if (errno)
+                usage.ok = false;
+            break;
+        }
+        const std::string name = entry->d_name;
+        if (name == "." || name == "..")
+            continue;
+        const auto child = path + "/" + name;
+        struct stat info{};
+        if (stat(child.c_str(), &info) != 0)
+            usage.ok = false;
+        else
+            visit(child, info);
+    }
+    closedir(directory);
+}
+void CacheFile(const std::string& path, const struct stat& info, bool clear, CacheUsage& usage) {
+    if (!S_ISREG(info.st_mode)) {
+        usage.ok = false;
+        return;
+    }
+    if (clear) {
+        if (std::remove(path.c_str()) == 0 || errno == ENOENT)
+            return;
+        usage.ok = false;
+    }
+    usage.bytes += info.st_size;
+    ++usage.files;
+}
+void CacheRemoveEmpty(const std::string& path, CacheUsage& usage) {
+    if (rmdir(path.c_str()) != 0 && errno != ENOENT && errno != ENOTEMPTY)
+        usage.ok = false;
+}
+CacheUsage VisitCache(const std::string& root, bool clear) {
+    CacheUsage usage;
+    CacheEntries(root + "/chapters", usage, [&](const auto& chapter, const auto& info) {
+        if (!S_ISDIR(info.st_mode)) {
+            CacheFile(chapter, info, clear, usage);
+            return;
+        }
+        CacheEntries(chapter, usage, [&](const auto& path, const auto& info) {
+            if (path == chapter + "/work" && S_ISDIR(info.st_mode)) {
+                CacheEntries(path, usage, [&](const auto& file, const auto& info) {
+                    CacheFile(file, info, clear, usage);
+                });
+                if (clear)
+                    CacheRemoveEmpty(path, usage);
+            } else {
+                CacheFile(path, info, clear, usage);
+            }
+        });
+        if (clear)
+            CacheRemoveEmpty(chapter, usage);
+    });
+    CacheEntries(root + "/accounts", usage, [&](const auto& account, const auto& info) {
+        if (!S_ISDIR(info.st_mode))
+            return;
+        const auto snapshots = account + "/snapshots";
+        CacheEntries(snapshots, usage, [&](const auto& path, const auto& info) {
+            const auto suffix = path.rfind(".json");
+            if (suffix != std::string::npos) {
+                const auto ending = path.substr(suffix);
+                if (ending == ".json" || ending == ".json.tmp" || ending == ".json.backup" ||
+                    ending == ".json.previous")
+                    CacheFile(path, info, clear, usage);
+            }
+        });
+        if (clear)
+            CacheRemoveEmpty(snapshots, usage);
+    });
+    return usage;
+}
+} // namespace
+
+CacheUsage MeasureCache(const std::string& root) { return VisitCache(root, false); }
+CacheUsage ClearCache(const std::string& root) { return VisitCache(root, true); }
 } // namespace web_novel

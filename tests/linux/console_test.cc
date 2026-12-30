@@ -67,4 +67,11 @@ int main()
     proportional.Append("\bi");
     assert(At(proportional, 1, 0) == "WWWi");
 
+    // 畸形超长 CSI 序列不应永久吞噬后续输出；非 ASCII 字节过滤，DEL/Tab 与边界处理正常。
+    linux_vm::Console guarded(Fixed(40));
+    guarded.Append("a\x1b[" + std::string(32, '1') + "ok\t!\x7f?\xc3\xa9");
+    assert(At(guarded, 1, 0) == "aok ?");
+    linux_vm::Console::Cursor c{};
+    assert(guarded.Scroll(0, 0, c) == linux_vm::Console::Boundary::None);
+    assert(guarded.Scroll(0, -1, c) == linux_vm::Console::Boundary::Oldest);
 }

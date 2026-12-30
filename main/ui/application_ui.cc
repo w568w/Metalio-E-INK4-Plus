@@ -4,7 +4,6 @@
 #include "config.h"
 #include "assets/lang_config.h"
 #include "assets/lang_app_store.h"
-#include "assets/lang_linux.h"
 #include "ui/common/drawing/adapter/lv_adapter_display.h"
 #include "ui/apps/app_store/app_store_screen.h"
 #include "ui/apps/assistant/assistant_screen.h"
@@ -66,6 +65,7 @@ static const char* kWorkBuddyName = "workbuddy";
 #endif
 static const char* kNoveliaName = "Novelia";
 static const char* kNovalpieName = "Novalpie";
+static const char* kLinuxName = "Linux";
 static const UiApplicationEntry kApplications[] = {
     {UiAppId::Checklist, "A:ic_app_home_task.spng", &LangString_HOME_APP_TASK, ChecklistScreen::Create},
     {UiAppId::Assistant, "A:ic_app_home_teacher.spng", nullptr, AssistantScreen::Create},
@@ -78,7 +78,7 @@ static const UiApplicationEntry kApplications[] = {
     #endif
     {UiAppId::Novelia, "A:ic_app_home_book.spng", &kNoveliaName, WebNovelScreen::CreateNovelia},
     {UiAppId::Novalpie, "A:ic_app_home_book.spng", &kNovalpieName, WebNovelScreen::CreateNovalpie},
-    {UiAppId::Linux, "A:ic_app_home_linux.spng", &LangString_LINUX_TITLE, LinuxScreen::Create},
+    {UiAppId::Linux, "A:ic_app_home_linux.spng", &kLinuxName, LinuxScreen::Create},
     {UiAppId::Store, "A:ic_app_home_cloud.spng", &LangString_STORE_TITLE, AppStoreScreen::Create},
     {UiAppId::Files, "A:ic_app_home_files.spng", &LangString_HOME_APP_FILES, FilesScreen::Create},
     #if BOARD_HAS_CELLULAR_VOICE && !CONFIG_PRODUCT_GLOBAL
@@ -151,6 +151,7 @@ static void PollApplicationNavigation() {
 }
 
 static lv_obj_t* CreateHomeOrGuide() {
+    BookExternalClear();
     return OnboardingRequired() ? OnboardingScreen::CreateFromBoot() : HomeScreen::Create();
 }
 
@@ -206,11 +207,11 @@ static void OnIncomingCall() {
 
 void UiInitializeApplications() {
     BookInstallMissingFontHint();
+    BookExternalSetBootResume(WebNovelScreen::RestoreReading);
     BindingSetPageFactory(SettingsScreen::CreateBinding);
     DisplayUiConfigure({CreateStartupPage, BookScreen::PreparePowerOff, IsPageWaveVisible});
     ScreenConfigureNavigation({CreateHomeOrGuide, PrepareApplicationNavigation, StandbyPresentation::IsActive,
-                               OpenNetworkSettings, PollApplicationNavigation,
-                               ClearReaderHost, BookExternalClearPending});
+                               OpenNetworkSettings, PollApplicationNavigation});
 #if BOARD_HAS_CELLULAR_VOICE && !CONFIG_PRODUCT_GLOBAL
     PhoneCallSetIncomingListener(OnIncomingCall);
     SmsSetIncomingUiNotify([](const char* number, const char* text) { SmsIncomingNotifyShow(number, text); });

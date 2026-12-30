@@ -13,11 +13,17 @@ void Console::Append(const std::string& bytes)
 {
     for (unsigned char c : bytes) {
         if (escape_ == Escape::Start) {
-            escape_ = c == '[' ? Escape::Csi : Escape::None;
+            if (c == '[') {
+                escape_ = Escape::Csi;
+                csi_len_ = 0;
+            } else {
+                escape_ = Escape::None;
+            }
             continue;
         }
         if (escape_ == Escape::Csi) {
-            if (c >= 0x40 && c <= 0x7e) escape_ = Escape::None;
+            if ((c >= 0x40 && c <= 0x7e) || ++csi_len_ >= kMaxCsiBytes)
+                escape_ = Escape::None;
             continue;
         }
         if (c == 0x1b) { escape_ = Escape::Start; continue; }
@@ -28,20 +34,22 @@ void Console::Append(const std::string& bytes)
                 line_width_ -= layout_.advance[previous];
                 lines_.back().pop_back();
             }
-        } else if (c == '\t' || c >= 32) {
+        } else if (c == '\t' || (c >= 32 && c < 127)) {
             if (c == '\t') c = ' ';
             if (!lines_.back().empty() && line_width_ + layout_.advance[c] > layout_.width) NewLine();
-            lines_.back() += c;
+            lines_.back() += static_cast<char>(c);
             line_width_ += layout_.advance[c];
         }
     }
 }
 size_t Console::MaxBack(size_t rows) const
 {
+    rows = std::max<size_t>(1, rows);
     return lines_.size() > rows ? lines_.size() - rows : 0;
 }
 Console::Cursor Console::Advance(size_t rows, Cursor cursor) const
 {
+    rows = std::max<size_t>(1, rows);
     // 累计行号在历史环形缓冲饱和后仍增长；仅尾随模式跟随新输出。
     if (cursor.back && cursor.seen) cursor.back += total_lines_ - cursor.seen;
     cursor.seen = total_lines_;
@@ -50,10 +58,13 @@ Console::Cursor Console::Advance(size_t rows, Cursor cursor) const
 }
 Console::Boundary Console::Scroll(size_t rows, int direction, Cursor& cursor) const
 {
+    rows = std::max<size_t>(1, rows);
     cursor = Advance(rows, cursor);
-    if (direction < 0) cursor.back = std::min(cursor.back + rows, MaxBack(rows));
+    if (direction == 0) return Boundary::None;
+    const size_t max_back = MaxBack(rows);
+    if (direction < 0) cursor.back = std::min(cursor.back + rows, max_back);
     else cursor.back = cursor.back > rows ? cursor.back - rows : 0;
-    if (direction < 0 && cursor.back == MaxBack(rows)) return Boundary::Oldest;
+    if (direction < 0 && cursor.back == max_back) return Boundary::Oldest;
     if (direction > 0 && cursor.back == 0) return Boundary::Latest;
     return Boundary::None;
 }
@@ -70,4 +81,4 @@ std::string Console::Window(size_t rows, const Cursor& cursor) const
     }
     return text;
 }
-}
+} // namespace linux_vm

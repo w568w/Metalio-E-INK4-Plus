@@ -353,8 +353,16 @@ file(GLOB CELLULAR_APP_SRCS ${APP_SOURCE_GLOB_FLAGS}
     "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/sms/*.cc"
 )
 
+file(GLOB LINUX_VM_SRCS ${APP_SOURCE_GLOB_FLAGS}
+    "${CMAKE_CURRENT_SOURCE_DIR}/business/linux_vm/*.cc"
+)
+
 file(GLOB LINUX_SCREEN_SRCS ${APP_SOURCE_GLOB_FLAGS}
     "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/linux/*.cc"
+)
+
+file(GLOB WEB_NOVEL_BIZ_SRCS ${APP_SOURCE_GLOB_FLAGS}
+    "${CMAKE_CURRENT_SOURCE_DIR}/business/web_novel/*.cc"
 )
 
 file(GLOB WEB_NOVEL_SCREEN_SRCS ${APP_SOURCE_GLOB_FLAGS}
@@ -444,7 +452,6 @@ idf_component_register(
         "infra/storage/key_bindings.cc"
         "infra/storage/sd_layout.cc"
         "infra/storage/sd_data_layout.cc"
-        "infra/storage/sd_file.cc"
         "infra/storage/sd_file_commit.cc"
         "ui/common/runtime/haptic_feedback.cc"
 
@@ -505,7 +512,9 @@ idf_component_register(
         ${WALLPAPER_SCREEN_SRCS}
         ${STANDBY_SCREEN_SRCS}
         ${CELLULAR_APP_SRCS}
+        ${LINUX_VM_SRCS}
         ${LINUX_SCREEN_SRCS}
+        ${WEB_NOVEL_BIZ_SRCS}
         ${WEB_NOVEL_SCREEN_SRCS}
         ${READER_SRCS}
         ${OTA_UI_SRCS}

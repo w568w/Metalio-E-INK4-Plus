@@ -16,7 +16,6 @@
 #include <mbedtls/md.h>
 #include "sd_data_layout.h"
 #include "file_write.h"
-#include "sd_file.h"
 #include "sd_file_commit.h"
 #include "sd_paths.h"
 #include "boards/common/storage/sd_access.h"
@@ -205,9 +204,18 @@ static std::string SdDataStoredPath(const char* root, const std::string& key, co
 
 static bool SdDataEnsureParent(const std::string& path) {
     const auto slash = path.find_last_of('/');
-    if (slash == std::string::npos || !sd_file::EnsurePath(path.substr(0, slash))) {
+    if (slash == std::string::npos || slash == 0) {
         ESP_LOGE(SdData_TAG, "auxiliary parent unavailable errno=%d", errno);
         return false;
+    }
+    for (size_t i = 1; i <= slash; ++i) {
+        if (i != slash && path[i] != '/') {
+            continue;
+        }
+        if (!SdEnsureDir(path.substr(0, i).c_str())) {
+            ESP_LOGE(SdData_TAG, "auxiliary parent unavailable errno=%d", errno);
+            return false;
+        }
     }
     return true;
 }
