@@ -224,7 +224,6 @@ struct State {
     lv_obj_t* root = nullptr;
     lv_obj_t* content = nullptr;
     ScreenPaintCoalesce paint;
-    bool initialized = false;
     ViewState ui;
 };
 State state;
@@ -720,7 +719,6 @@ void Login() {
             Complete(generation, [error] { state.ui.message = error; });
             return;
         }
-        PortalStatus(LangString_WEB_NOVEL_PORTAL_READY, service.PublicConfig());
         auto url = StartPortal([generation, active_site](std::string body) {
             return state.worker.TrySubmit(
                 [generation, body = std::move(body)](Service& service) {
@@ -755,7 +753,7 @@ void Login() {
                     });
                 },
                 active_site);
-        });
+        }, LangString_WEB_NOVEL_PORTAL_READY, service.PublicConfig());
         if (generation != state.worker.Epoch()) {
             StopPortal();
             return;
@@ -1027,21 +1025,16 @@ lv_obj_t* CreateForSite(SiteIndex site_index, bool restoring = false) {
         state.ui.busy = false;
         state.ui.message.clear();
     }
-    const bool first = !state.initialized;
     Initialize();
-    if (state.worker.Running())
-        state.initialized = true;
     const auto& info = state.worker.SiteInfo(site_index);
     if (state.worker.ActiveSite() != site_index) {
         state.worker.BumpEpoch();
         StopLogin();
         state.worker.SetActiveSite(site_index);
         state.ui = {};
-        if (!restoring && state.worker.Running())
-            LoadEntry();
-    } else if (!restoring && first && state.worker.Running()) {
-        LoadEntry();
     }
+    if (!restoring && state.ui.proxy_summary.empty() && state.worker.Running())
+        LoadEntry();
     auto* screen = lv_obj_create(nullptr);
     state.root = screen;
     lv_obj_set_style_bg_color(screen, UiColorBackground(), 0);

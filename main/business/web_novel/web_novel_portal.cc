@@ -159,7 +159,8 @@ void PortalStatus(const std::string& message, const std::string& config) {
     if (!config.empty())
         visible = config;
 }
-std::string StartPortal(std::function<bool(std::string)> submit) {
+std::string StartPortal(std::function<bool(std::string)> submit, const std::string& initial_message,
+                        const std::string& public_config) {
     StopPortal();
     auto* netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     esp_netif_ip_info_t ip{};
@@ -175,6 +176,7 @@ std::string StartPortal(std::function<bool(std::string)> submit) {
     }
     secret += "/";
     enqueue = std::move(submit);
+    PortalStatus(initial_message, public_config.empty() ? "{}" : public_config);
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = kServerPort;
     cfg.ctrl_port = kControlPort;
@@ -182,7 +184,7 @@ std::string StartPortal(std::function<bool(std::string)> submit) {
     network_hold = std::make_unique<PowerNeedHold>(PowerNeed::ForegroundNetwork);
     if (httpd_start(&server, &cfg) != ESP_OK) {
         server = nullptr;
-        network_hold.reset();
+        StopPortal();
         return {};
     }
     ESP_LOGI("WebNovelPortal", "phone portal started; holding foreground network");
