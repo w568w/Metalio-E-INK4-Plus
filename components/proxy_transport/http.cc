@@ -2,6 +2,7 @@
 #include <esp_http_client.h>
 #include <esp_transport.h>
 #include <cerrno>
+#include <climits>
 #include <strings.h>
 
 namespace proxy_transport {
@@ -10,10 +11,8 @@ struct Transport {
     proxy_transport::Dialer& dialer;
     Response& response;
     bool secure;
-    size_t limit;
     std::unique_ptr<proxy_transport::Stream> stream = nullptr;
     int error = 0;
-    bool eof = false, headers_complete = false;
 
     static Transport& Get(esp_transport_handle_t handle) {
         return *static_cast<Transport*>(esp_transport_get_context_data(handle));
@@ -55,7 +54,6 @@ struct Transport {
         const int count = self.stream->Read(data, size);
         // ESP transport distinguishes FIN (-1/ENOTCONN) from a read timeout (0).
         if (count == 0) {
-            self.eof = true;
             errno = ENOTCONN;
             return ERR_TCP_TRANSPORT_CONNECTION_CLOSED_BY_FIN;
         }
@@ -73,17 +71,8 @@ struct Transport {
     }
     static esp_err_t Event(esp_http_client_event_t* event) {
         auto& self = *static_cast<Transport*>(event->user_data);
-        if (event->event_id == HTTP_EVENT_ON_HEADERS_COMPLETE)
-            self.headers_complete = true;
         if (event->event_id == HTTP_EVENT_ON_HEADER)
             self.response.headers.emplace_back(event->header_key, event->header_value);
-        if (event->event_id == HTTP_EVENT_ON_DATA) {
-            if (size_t(event->data_len) > self.limit - self.response.body.size()) {
-                self.response.error_code = -EMSGSIZE;
-                return ESP_FAIL;
-            }
-            self.response.body.append(static_cast<const char*>(event->data), event->data_len);
-        }
         return ESP_OK;
     }
 };
@@ -99,7 +88,8 @@ Response Request(proxy_transport::Dialer& dialer, const std::string& method, con
                  size_t limit, int timeout_ms) {
     Response response;
     if ((url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) ||
-        url.find_first_of("\r\n") != std::string::npos || url.find('\0') != std::string::npos) {
+        url.find_first_of("\r\n") != std::string::npos || url.find('\0') != std::string::npos ||
+        body.size() > static_cast<size_t>(INT_MAX)) {
         response.error_code = -EINVAL;
         return response;
     }
@@ -117,7 +107,7 @@ Response Request(proxy_transport::Dialer& dialer, const std::string& method, con
         }
     }
     Transport context{.dialer = dialer, .response = response,
-                      .secure = url.rfind("https://", 0) == 0, .limit = limit};
+                      .secure = url.rfind("https://", 0) == 0};
     auto transport = std::unique_ptr<esp_transport_item_t, decltype(&esp_transport_destroy)>(
         esp_transport_init(), esp_transport_destroy);
     if (!transport) {
@@ -154,19 +144,33 @@ Response Request(proxy_transport::Dialer& dialer, const std::string& method, con
             return response;
         }
     }
-    if ((method == "POST" || method == "PUT") &&
-        esp_http_client_set_post_field(client.get(), body.data(), body.size()) != ESP_OK) {
-        response.error_code = -ENOMEM;
+    // 流式读写绕开 IDF 6.1 的 set_post_field 无 Content-Type 报错及 perform 遇 401 Bearer 中止。
+    const int write_len = (method == "POST" || method == "PUT") ? static_cast<int>(body.size()) : 0;
+    if (esp_http_client_open(client.get(), write_len) != ESP_OK ||
+        (write_len && esp_http_client_write(client.get(), body.data(), write_len) != write_len)) {
+        response.error_code = context.error ? context.error : -EPROTO;
         return response;
     }
-    const auto result = esp_http_client_perform(client.get());
+    const int64_t content_length = esp_http_client_fetch_headers(client.get());
     response.status = esp_http_client_get_status_code(client.get());
-    // IDF expects a length/chunk terminator; HTTP also permits a body delimited by FIN.
-    const bool closed_body = context.headers_complete && context.eof && !context.error &&
-                             esp_http_client_get_content_length(client.get()) < 0 &&
-                             response.Header("transfer-encoding").empty();
-    if (!response.error_code && !closed_body &&
-        (result != ESP_OK || !esp_http_client_is_complete_data_received(client.get())))
+    if (content_length < 0) {
+        response.error_code = context.error ? context.error : -EPROTO;
+        return response;
+    }
+    if (static_cast<uint64_t>(content_length) > limit) {
+        response.error_code = -EMSGSIZE;
+        return response;
+    }
+    char buffer[1024];
+    int count = 0;
+    while ((count = esp_http_client_read(client.get(), buffer, sizeof(buffer))) > 0) {
+        if (static_cast<size_t>(count) > limit - response.body.size()) {
+            response.error_code = -EMSGSIZE;
+            return response;
+        }
+        response.body.append(buffer, static_cast<size_t>(count));
+    }
+    if (count < 0 || !esp_http_client_is_complete_data_received(client.get()))
         response.error_code = context.error ? context.error : -EPROTO;
     return response;
 }

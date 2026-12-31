@@ -61,6 +61,18 @@ extern "C" void app_main() {
     result = Request(dialer, "GET", "http://example.test/", {}, {}, 4); assert(result.error_code == -EMSGSIZE);
     dialer.bytes = "HTTP/1.1 200 OK\r\n\r\nclosed-body";
     result = Request(dialer, "GET", "http://example.test/"); assert(result.error_code == 0 && result.body == "closed-body");
+    dialer.bytes = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n";
+    result = Request(dialer, "GET", "http://example.test/"); assert(result.error_code == -EPROTO);
+    dialer.bytes = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n\"new-token\"";
+    result = Request(dialer, "POST", "http://example.test/auth/refresh?app=n", {}, {{"Cookie", "refresh-token=abc"}});
+    assert(result.error_code == 0 && result.status == 200 && result.body == "\"new-token\"");
+    assert(dialer.request.find("Content-Length: 0\r\n") != std::string::npos);
+    dialer.bytes = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer error=\"invalid_token\"\r\nContent-Length: 13\r\n\r\ntoken expired";
+    result = Request(dialer, "GET", "http://example.test/user/favored", {}, {{"Authorization", "Bearer expired"}});
+    assert(result.error_code == 0 && result.status == 401 && result.body == "token expired");
+    dialer.bytes = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 29\r\n\r\n{\"message\":\"session expired\"}";
+    result = Request(dialer, "GET", "http://example.test/chapters/1/content");
+    assert(result.error_code == 0 && result.status == 401 && result.body == "{\"message\":\"session expired\"}");
     dialer.bytes = "HTTP/1.1 200 OK\r\nBroken:";
     result = Request(dialer, "GET", "http://example.test/"); assert(result.error_code == -EPROTO);
     assert(Request(dialer, "GET", "file:///invalid").error_code == -EINVAL);
