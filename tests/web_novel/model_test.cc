@@ -1,9 +1,7 @@
 #include "novalpie_site.h"
 #include "novelia_site.h"
-#include "web_novel_model.h"
-#include "chapter_epub.h"
+#include "web_novel_service.h"
 #include <cassert>
-#include <fstream>
 using namespace web_novel;
 
 int main(int argc, char** argv) {
@@ -45,13 +43,10 @@ int main(int argc, char** argv) {
     assert(Quote("a/b 中") == "a%2Fb%20%E4%B8%AD");
     assert(EscapeXml("<a&\n") == "&lt;a&amp;<br/>");
     assert(EscapeXml("书名\n副标题", false) == "书名 副标题");
-    std::string image = std::string(argv[1]) + ".image";
-    { std::ofstream file(image); file << "image-bytes"; }
-    const auto xhtml = image + ".xhtml";
-    { std::ofstream file(xhtml); file << "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>测试</title></head><body><p>文字</p><img src=\"img.png\"/></body></html>"; }
-    assert(WriteEpub(argv[1], "书 & 名", "作者", xhtml, {{"img.png", "image/png", image}}));
-    std::remove(xhtml.c_str());
-    std::remove(image.c_str());
+    assert(WriteEpub(
+        argv[1], "书 & 名", "作者",
+        "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>测试</title></head><body><p>文字</p><img src=\"img.png\"/></body></html>",
+        {{"img.png", "image/png", "image-bytes"}}));
 
     std::vector<Item> recent;
     TouchRecent(recent, {"", "ignored"}, {"1", "ch1"}, 3);

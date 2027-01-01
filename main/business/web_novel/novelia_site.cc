@@ -193,7 +193,7 @@ proxy_transport::Response NoveliaService::Api(const std::string& method, const s
             auto refreshed = ExtractToken(renewed.body);
             if (!refreshed.empty() && refreshed.find_first_of("\r\n") == std::string::npos) {
                 Set(config.get(), "token", refreshed);
-                Write(Root() + "/config.json", Encode(config.get()));
+                Persist();
                 headers.front().second = "Bearer " + refreshed;
                 response = Request(*dialer, method, url, body, headers);
                 if (cancelled && cancelled()) {
@@ -225,7 +225,7 @@ CatalogPage NoveliaService::LoadNovels(const std::string& folder, int page, int 
     return {std::move(items), pages, next, std::move(data.error)};
 }
 namespace {
-// 流式解析 /novel/{provider}/{id}，提取标题、lastReadChapterId 与 toc，避免 cJSON 耗尽内部 SRAM。
+// 流式解析 /novel/{provider}/{id}，提取标题、作者、lastReadChapterId 与 toc，避免 cJSON 耗尽内部 SRAM。
 bool ParseNoveliaDirectory(const std::string& json, Directory& out) {
     JsonScanner sc(json);
     bool has_toc = false;
@@ -237,6 +237,24 @@ bool ParseNoveliaDirectory(const std::string& json, Directory& out) {
             return sc.ReadStringOrSkip(title_jp);
         if (key == "lastReadChapterId")
             return sc.ReadStringOrSkip(out.remote);
+        if (key == "authors") {
+            return sc.EachElement([&] {
+                sc.SkipWs();
+                if (sc.p >= sc.end || *sc.p != '{')
+                    return sc.SkipValue();
+                std::string name;
+                if (!sc.EachField([&](const std::string& field) {
+                        return field == "name" ? sc.ReadStringOrSkip(name) : sc.SkipValue();
+                    }))
+                    return false;
+                if (!name.empty()) {
+                    if (!out.author.empty())
+                        out.author += "、";
+                    out.author += name;
+                }
+                return true;
+            });
+        }
         if (key != "toc")
             return sc.SkipValue();
         has_toc = true;
@@ -275,33 +293,6 @@ bool ParseNoveliaDirectory(const std::string& json, Directory& out) {
     out.title = !title_zh.empty() ? std::move(title_zh) : std::move(title_jp);
     return true;
 }
-
-std::string ParseNoveliaAuthors(const std::string& json) {
-    JsonScanner sc(json);
-    std::string authors;
-    sc.EachField([&](const std::string& key) {
-        if (key != "authors")
-            return sc.SkipValue();
-        sc.EachElement([&] {
-            sc.SkipWs();
-            if (sc.p >= sc.end || *sc.p != '{')
-                return sc.SkipValue();
-            std::string name;
-            if (!sc.EachField([&](const std::string& field) {
-                    return field == "name" ? sc.ReadStringOrSkip(name) : sc.SkipValue();
-                }))
-                return false;
-            if (!name.empty()) {
-                if (!authors.empty())
-                    authors += "、";
-                authors += name;
-            }
-            return true;
-        });
-        return false; // 已找到 authors，提前停止扫描，避免跳过后面的长 toc 数组。
-    });
-    return authors;
-}
 } // namespace
 
 Directory NoveliaService::LoadDirectory(const Item& book, FetchPolicy policy) {
@@ -311,6 +302,7 @@ Directory NoveliaService::LoadDirectory(const Item& book, FetchPolicy policy) {
                             [&](const std::string& raw) {
                                 result.items.clear();
                                 result.title.clear();
+                                result.author.clear();
                                 result.remote.clear();
                                 return ParseNoveliaDirectory(raw, result);
                             });
@@ -387,8 +379,5 @@ bool NoveliaService::WriteChapterBody(const Item& novel, const Item& chapter, co
             return false;
     }
     return true;
-}
-std::string NoveliaService::NovelAuthors(const Item& novel) {
-    return ParseNoveliaAuthors(ReadSnapshotRaw(novel.id));
 }
 } // namespace web_novel

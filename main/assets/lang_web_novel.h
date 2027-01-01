@@ -95,7 +95,6 @@ inline const char* LangPick(const char* zh, const char* en) {
 #define LangString_WEB_NOVEL_QUEUE_CREATE_FAILED LangPick("无法创建工作队列", "Could not create the work queue")
 #define LangString_WEB_NOVEL_WORKER_FAILED LangPick("无法启动后台任务", "Could not start the background task")
 #define LangString_WEB_NOVEL_SD_BUSY LangPick("SD 卡正在切换或待机，请稍后重试", "The SD card is busy. Try again.")
-#define LangString_WEB_NOVEL_IMAGE_WRITE_FAILED LangPick("章节插图写入失败，请检查 SD 卡", "Could not write chapter image. Check the SD card.")
 #define LangString_WEB_NOVEL_HTTP_INVALID_REQUEST LangPick("无效 HTTP 请求", "Invalid HTTP request")
 #define LangString_WEB_NOVEL_HTTP_UNSUPPORTED_METHOD LangPick("不支持的 HTTP 方法", "Unsupported HTTP method")
 #define LangString_WEB_NOVEL_HTTP_RESPONSE_TOO_LARGE LangPick("响应过大", "Response too large")

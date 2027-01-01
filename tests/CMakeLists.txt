@@ -6,8 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_compile_options(-UNDEBUG)
 
-# 主机测试把 SD 挂载点指向临时目录，由调用方传入。
-set(TEST_SD_ROOT "/sdcard" CACHE PATH "主机测试使用的 SD 根目录")
+# 主机测试把 SD 挂载点指向构建目录内临时目录，避免污染宿主根目录。
+set(TEST_SD_ROOT "${CMAKE_BINARY_DIR}/sdroot" CACHE PATH "主机测试使用的 SD 根目录")
 # 首次配置会下载并构建 Mbed TLS；也可以指向本地检出：
 #   cmake -DFETCHCONTENT_SOURCE_DIR_MBEDTLS=/path/to/mbedtls
 set(MBEDTLS_TAG "v3.6.2" CACHE STRING "Mbed TLS 版本")
@@ -19,7 +19,7 @@ set(STORAGE "${MAIN}/infra/storage")
 set(PROXY "${REPO}/components/proxy_transport")
 set(ESP_COMPAT "${CMAKE_CURRENT_SOURCE_DIR}/esp_compat")
 set(WARNINGS -Wall -Wextra -Werror -Wno-missing-field-initializers)
-set(SD_DEFINES SD_MOUNT_POINT="${TEST_SD_ROOT}" SD_APP_ROOT="${TEST_SD_ROOT}/metalio/e-ink")
+set(SD_DEFINES SD_MOUNT_POINT="${TEST_SD_ROOT}")
 
 find_package(ZLIB REQUIRED)
 find_package(cJSON CONFIG QUIET)
@@ -61,14 +61,13 @@ target_link_libraries(host_env INTERFACE cjson ZLIB::ZLIB ${MBEDCRYPTO_LIB})
 # model_test 与 files_test 共用的 web_novel / upstream storage 核心对象
 add_library(web_novel_test_core STATIC
     web_novel/host_stubs.cc
-    "${WEB_NOVEL}/web_novel_model.cc" "${WEB_NOVEL}/chapter_epub.cc"
     "${WEB_NOVEL}/web_novel_service.cc" "${WEB_NOVEL}/novelia_site.cc"
     "${WEB_NOVEL}/novalpie_site.cc"
     "${MAIN}/business/reader/html_content.cc" "${MAIN}/business/reader/text_encoding.cc"
     "${STORAGE}/file_write.cc" "${STORAGE}/sd_file_commit.cc" "${STORAGE}/storage_error.cc")
 target_include_directories(web_novel_test_core PUBLIC
     "${WEB_NOVEL}" "${MAIN}" "${STORAGE}" "${PROXY}/include" "${ESP_COMPAT}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/storage_stubs" "${REPO}/managed_components/lvgl__lvgl")
+    "${REPO}/managed_components/lvgl__lvgl")
 target_compile_definitions(web_novel_test_core PUBLIC ${SD_DEFINES} LV_CONF_SKIP=1)
 target_compile_options(web_novel_test_core PRIVATE ${WARNINGS} -ffunction-sections -fdata-sections)
 target_link_libraries(web_novel_test_core PUBLIC host_env)
@@ -90,7 +89,7 @@ add_executable(sd_data_layout_test sd_data_layout_test.cc
     "${STORAGE}/sd_data_layout.cc" "${STORAGE}/file_write.cc"
     "${STORAGE}/sd_file_commit.cc" "${STORAGE}/storage_error.cc")
 target_include_directories(sd_data_layout_test PRIVATE
-    "${STORAGE}" "${MAIN}" "${ESP_COMPAT}" "${CMAKE_CURRENT_SOURCE_DIR}/storage_stubs")
+    "${STORAGE}" "${MAIN}" "${ESP_COMPAT}")
 target_compile_definitions(sd_data_layout_test PRIVATE ${SD_DEFINES})
 target_compile_options(sd_data_layout_test PRIVATE
     ${WARNINGS} -Wno-unused-variable -Wno-unused-parameter -Wno-ignored-attributes -ffunction-sections -fdata-sections)

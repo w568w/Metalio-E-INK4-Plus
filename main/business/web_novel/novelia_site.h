@@ -25,7 +25,6 @@ public:
     bool WriteChapterBody(const Item& novel, const Item& chapter, const std::string& mode,
                           const ChapterWriter& writer,
                           std::vector<std::string>& available_translations) override;
-    std::string NovelAuthors(const Item& novel) override;
 
 protected:
     void OnInit() override;

@@ -1,6 +1,5 @@
 #include "novelia_site.h"
 #include "novalpie_site.h"
-#include "chapter_epub.h"
 #include "assets/lang_web_novel.h"
 #include <cassert>
 #include <filesystem>
@@ -29,15 +28,8 @@ static int novalpie_chapters_503 = 0;
 static std::string novalpie_chapters_override;
 static int novalpie_connection_status = 200;
 static std::string image_body = "image-bytes";
-static int scratch_commits = 0;
 namespace proxy_transport {
-std::string Response::Header(const std::string& name) const {
-    for (const auto& header : headers)
-        if (strcasecmp(header.first.c_str(), name.c_str()) == 0)
-            return header.second;
-    return {};
-}
-Response Request(proxy_transport::Dialer&, const std::string& method, const std::string& url,
+Response Request(Dialer&, const std::string& method, const std::string& url,
                  const std::string& body,
                  const std::vector<std::pair<std::string, std::string>>& headers, size_t, int) {
     ++http_requests;
@@ -135,15 +127,13 @@ extern "C" int __wrap_rename(const char* source, const char* destination) {
     // Reproduce FatFS's refusal to overwrite an existing destination.
     if (access(destination, F_OK) == 0) { errno = EEXIST; return -1; }
     const std::string path = source;
-    if (path.find("/work/") != std::string::npos)
-        ++scratch_commits;
     if (fail_install && path.size() >= 4 && path.substr(path.size() - 4) == ".tmp") {
         errno = EIO; return -1;
     }
     return __real_rename(source, destination);
 }
 int main(int argc, char** argv) {
-    assert(argc == 3);
+    assert(argc == 2);
     const std::string path = argv[1];
     web_novel::NoveliaService service;
     assert(service.Save(path, "one"));
@@ -238,15 +228,16 @@ int main(int argc, char** argv) {
     web_novel::Item book{"syosetu/n1", "cached book", false};
     web_novel::Item chapter{"1", "chapter", false};
     const auto directory = service.Root() + "/chapters/" + web_novel::HashKey(book.id + "/" + chapter.id);
-    const auto epub = service.Read(argv[2]);
+    const std::string epub_fixture = directory + "/fixture.epub";
+    assert(web_novel::EnsureDir(directory));
+    assert(web_novel::WriteEpub(epub_fixture, "cached", "author", "<html/>", {}));
+    const auto epub = service.Read(epub_fixture);
+    std::remove(epub_fixture.c_str());
     assert(!epub.empty() && service.Save(directory + "/sakura.epub", epub));
-    assert(service.Save(directory + "/work/image0.png.previous", "interrupted image"));
-    assert(service.Save(directory + "/work/chapter.xhtml.tmp", "interrupted body"));
     const int attempts = network_attempts;
     auto downloaded = web_novel::Download(service, book, chapter, "sakura");
     assert(downloaded.error.empty() && network_attempts == attempts);
     assert(service.Read(downloaded.path) == epub);
-    assert(access((directory + "/work").c_str(), F_OK) != 0);
 
     service.network_ready = [] { return true; };
     chapter_body = "{\"sakuraParagraphs\":[";
@@ -257,13 +248,10 @@ int main(int argc, char** argv) {
     chapter_body += "]}";
     const auto illustrated_body = chapter_body;
     web_novel::Item illustrated{"2", "illustrated chapter", false};
-    scratch_commits = 0;
     auto illustrated_result = web_novel::Download(service, book, illustrated, "sakura");
     assert(illustrated_result.error.empty());
-    assert(scratch_commits == 0);
     const auto illustrated_epub = service.Read(illustrated_result.path);
     assert(illustrated_epub.find("image64.png") != std::string::npos);
-    assert(access((service.Root() + "/chapters/" + web_novel::HashKey(book.id + "/2") + "/work").c_str(), F_OK) != 0);
     image_body.clear();
     chapter_body = R"({"sakuraParagraphs":["<图片>https://images.example/empty"]})";
     auto empty_image = web_novel::Download(service, book, {"3", "empty image", false}, "sakura");
@@ -385,15 +373,15 @@ int main(int argc, char** argv) {
     assert(last_method == "POST" && last_url == "https://novalpie.cc/api/reader/progress");
     assert(last_content_type == "application/json" && last_body == R"({"novel_id":90,"chapter_id":91})");
     assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"91", "91", false}));
-    // 情形 4（真冲突）：旧格式 pending=true 迁移后 base=""，与远端 93 冲突；用户选云端或本机均能收敛。
-    assert(novalpie.Save(novalpie.ProgressPath(web_book), R"({"chapter":"91","pending":true})"));
-    assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"91", "", true}));
+    // 情形 4（真冲突）：本机相对基准 90 改到了 91，远端改到了 93；用户选云端或本机均能收敛。
+    assert(novalpie.SaveProgress(web_book, {"91", "90", true}));
     rec = novalpie.ReconcileProgress(web_book, web_dir, true);
-    assert(rec.decision == web_novel::ProgressDecision::Conflict && rec.chapter == "91");
+    assert(rec.decision == web_novel::ProgressDecision::Conflict && rec.chapter == "91" && rec.dirty);
     assert(novalpie.AcceptRemoteProgress(web_book, web_dir.items.at(1)));
     assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"93", "93", false}));
     assert(novalpie.SaveProgress(web_book, {"91", "90", true}));
-    assert(novalpie.Shown(web_book, web_chapter, true));
+    bool dirty_after_push = true;
+    assert(novalpie.Shown(web_book, web_chapter, true, &dirty_after_push) && !dirty_after_push);
     assert(novalpie.LoadProgress(web_book) == (web_novel::ProgressState{"91", "91", false}));
     const int before_bad_id = http_requests;
     assert(!novalpie.Shown(web_book, {"not-a-number", "bad", false}));
@@ -479,12 +467,10 @@ int main(int argc, char** argv) {
     const std::pair<const char*, const char*> cache_files[] = {
         {"accounts/a/snapshots/s1.json", "one"},
         {"accounts/a/snapshots/s2.json", "two"},
-        {"accounts/a/snapshots/s3.json.previous", "old"},
         {"accounts/a/snapshots/s3.json.tmp", "temp"},
         {"accounts/b/snapshots/b.json", "second account"},
         {"chapters/k/chapter.epub", "epub"},
-        {"chapters/k/chapter.epub.previous", "previous"},
-        {"chapters/k/work/junk.tmp", "junk"},
+        {"chapters/k/chapter.epub.backup", "backup"},
     };
     uint64_t expected = 0;
     for (const auto& file : cache_files) {
@@ -492,7 +478,7 @@ int main(int argc, char** argv) {
         expected += std::string(file.second).size();
     }
     usage = web_novel::MeasureCache(cache_root);
-    assert(usage.ok && usage.bytes == expected && usage.files == 8);
+    assert(usage.ok && usage.bytes == expected && usage.files == 6);
     blocked_remove = cache_root + "/chapters/k/chapter.epub";
     usage = web_novel::ClearCache(cache_root);
     assert(!usage.ok && usage.bytes == 4 && usage.files == 1);
@@ -565,7 +551,7 @@ int main(int argc, char** argv) {
     assert(http_requests == before_offline);
     assert(service.LoadProgress(book) == (web_novel::ProgressState{next_chapter.id, illustrated.id, true}));
     // Novelia 旧格式（无 base/dirty）加载为已同步状态，遇到远端前进时采用远端而不倒退覆盖。
-    const web_novel::Directory novelia_dir{{illustrated, next_chapter}, "n1", next_chapter.id, {}, true};
+    const web_novel::Directory novelia_dir{{illustrated, next_chapter}, "n1", {}, next_chapter.id, {}, true};
     assert(service.Save(service.ProgressPath(book), R"({"chapter":")" + illustrated.id + R"("})"));
     auto nrec = service.ReconcileProgress(book, novelia_dir, true);
     assert(nrec.decision == web_novel::ProgressDecision::UseRemote && nrec.chapter == next_chapter.id);
@@ -589,19 +575,9 @@ int main(int argc, char** argv) {
         assert(ndir.items.size() == 2501 && ndir.items[0].volume && ndir.items[0].title == "第一卷");
         assert(!ndir.items[1].volume && ndir.items[1].id == "1" && ndir.items[1].title == "第1章");
         assert(ndir.items.back().id == "2500" && ndir.items.back().title == "第2500章");
-        assert(service.NovelAuthors(book) == "作者甲、作者乙");
+        assert(ndir.author == "作者甲、作者乙");
         chapter_body = R"({"titleZh":"坏目录","toc":null})";
         const auto nbad = service.LoadDirectory(book);
         assert(nbad.items.empty() && nbad.error == LangString_WEB_NOVEL_TOC_INVALID);
     }
-
-    // 兼容旧版：共享代理文件不存在时，从 Novelia 旧配置回退读取代理字段。
-    assert(std::remove(web_novel::Service::SharedProxyPath().c_str()) == 0);
-    assert(service.Save(service.Root() + "/config.json",
-                        R"({"username":"reader","server":"legacy.example","port":443,"proxy_password":"pw","proxy_enabled":true})"));
-    web_novel::NovalpieService migrated;
-    assert(migrated.Init());
-    auto migrated_visible = web_novel::Parse(migrated.PublicConfig());
-    assert(web_novel::Text(migrated_visible.get(), "server") == "legacy.example");
-    assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(migrated_visible.get(), "has_proxy_password")));
 }

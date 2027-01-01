@@ -1,6 +1,6 @@
 #pragma once
 
-/** FatFS 最小桩：模拟器仅 .ebook 路径；TXT GBK 转码降级为 ASCII 直通。 */
+/** FatFS 主机测试最小桩：TXT GBK 转码降级为 ASCII 直通。 */
 
 typedef unsigned short WCHAR;
 

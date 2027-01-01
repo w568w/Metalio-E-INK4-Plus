@@ -260,62 +260,70 @@ bool NovalpieService::SaveSession(const std::string& token, const std::string& n
         reader_session = {};
     return ok;
 }
-CatalogPage NovalpieService::Bookshelf(const std::string* folder, int page, int page_size, FetchPolicy policy) {
-    CatalogPage result;
-    if (folder && page_size <= 0)
-        return result;
+Fetched NovalpieService::FetchBookshelf(FetchPolicy policy, const cJSON*& shelf, std::string& out_error) {
     auto data = Fetch("/v2/users/me/bookshelf", "bookshelf", policy);
-    result.error = std::move(data.error);
-    const auto* shelf = Field(Field(data.json.get(), "data"), "bookshelf");
+    out_error = std::move(data.error);
+    shelf = Field(Field(data.json.get(), "data"), "bookshelf");
     if (!cJSON_IsArray(shelf)) {
         if (data.json)
-            result.error = LangString_WEB_NOVEL_FAVORITES_INVALID;
-        return result;
+            out_error = LangString_WEB_NOVEL_FAVORITES_INVALID;
+        shelf = nullptr;
     }
-    if (!folder)
-        result.items.push_back({"0", LangString_NOVALPIE_UNGROUPED, false});
-    int matched = 0;
-    const cJSON* row;
-    cJSON_ArrayForEach(row, shelf) {
-        const auto type = Text(row, "type");
-        if (!folder && type == "group") {
-            const auto* group = Field(Field(row, "favorite_group"), "group");
-            auto id = Id(group, "id");
-            if (!id.empty() && id != "0")
-                result.items.push_back({std::move(id), Text(group, "name"), false});
-        } else if (folder && type == "favorite_novel") {
-            const auto* favorite = Field(row, "favorite_novel");
-            auto group = Id(favorite, "group_id");
-            if ((group.empty() ? "0" : group) != *folder)
-                continue;
-            const auto* novel = Field(favorite, "novel");
-            auto id = Id(novel, "id");
-            if (!id.empty() && matched++ / page_size == page) {
-                const auto* status = Field(favorite, "reading_status");
-                result.items.push_back({std::move(id), Text(novel, "title"), false,
-                                        Id(Field(status, "last_chapter"), "id")});
-            }
-        }
-    }
-    if (folder) {
-        result.pages = std::max(1, (matched + page_size - 1) / page_size);
-        result.next = page + 1 < result.pages;
-    }
-    return result;
+    return data;
 }
 CatalogPage NovalpieService::LoadFolders() {
     if (Username().empty())
         return {};
-    return Bookshelf(nullptr, 0, 0, FetchPolicy::Refresh);
+    CatalogPage result;
+    const cJSON* shelf = nullptr;
+    auto data = FetchBookshelf(FetchPolicy::Refresh, shelf, result.error);
+    if (!shelf)
+        return result;
+    result.items.push_back({"0", LangString_NOVALPIE_UNGROUPED, false});
+    const cJSON* row;
+    cJSON_ArrayForEach(row, shelf) {
+        if (Text(row, "type") != "group")
+            continue;
+        const auto* group = Field(Field(row, "favorite_group"), "group");
+        auto id = Id(group, "id");
+        if (!id.empty() && id != "0")
+            result.items.push_back({std::move(id), Text(group, "name"), false});
+    }
+    return result;
 }
 CatalogPage NovalpieService::LoadNovels(const std::string& folder, int page, int page_size, bool force_refresh) {
-    return Bookshelf(&folder, page, page_size, force_refresh ? FetchPolicy::Refresh : FetchPolicy::PreferCache);
+    CatalogPage result;
+    const cJSON* shelf = nullptr;
+    auto data = FetchBookshelf(force_refresh ? FetchPolicy::Refresh : FetchPolicy::PreferCache, shelf, result.error);
+    if (!shelf)
+        return result;
+    int matched = 0;
+    const cJSON* row;
+    cJSON_ArrayForEach(row, shelf) {
+        if (Text(row, "type") != "favorite_novel")
+            continue;
+        const auto* favorite = Field(row, "favorite_novel");
+        auto group = Id(favorite, "group_id");
+        if ((group.empty() ? "0" : group) != folder)
+            continue;
+        const auto* novel = Field(favorite, "novel");
+        auto id = Id(novel, "id");
+        if (!id.empty() && matched++ / page_size == page) {
+            const auto* status = Field(favorite, "reading_status");
+            result.items.push_back({std::move(id), Text(novel, "title"), false,
+                                    Id(Field(status, "last_chapter"), "id")});
+        }
+    }
+    result.pages = std::max(1, (matched + page_size - 1) / page_size);
+    result.next = page + 1 < result.pages;
+    return result;
 }
 Directory NovalpieService::LoadDirectory(const Item& book, FetchPolicy policy) {
     const auto path = "/novels/" + Quote(book.id);
     auto detail = Fetch(path + "/detail", book.id, FetchPolicy::PreferCache);
     Directory result;
     result.title = Text(detail.json.get(), "title");
+    result.author = Text(detail.json.get(), "authorName");
     auto chapters = FetchRaw(path + "/chapters", book.id + "/toc", policy, [&](const std::string& raw) {
         result.items.clear();
         return ParseNovalpieChapters(raw, result.items);
@@ -386,41 +394,36 @@ bool NovalpieService::OpenReaderSession() {
 }
 std::string NovalpieService::ChapterContent(const Item& chapter) {
     error.clear();
-    const bool reuse = std::chrono::steady_clock::now() < reader_session.expires;
-    if (!reuse && !OpenReaderSession())
-        return {};
-
-    auto request = [&] {
-        return Api("GET", "/chapters/" + Quote(chapter.id) + "/content?session=" +
-                              Quote(reader_session.id) + "&replace_mode=india&show_images=1");
-    };
-    auto expired = [](const proxy_transport::Response& response) {
-        return !response.error_code && response.status == 401 &&
-               Text(Parse(response.body).get(), "message") == "会话已过期或无效，请重新获取密钥";
-    };
-    auto response = request();
-    // 正文 API 的 401 也可能是账号过期。只有阅读会话失效才重新申请密钥。
-    if (reuse && expired(response)) {
-        reader_session = {};
-        if (!OpenReaderSession())
+    bool reuse = std::chrono::steady_clock::now() < reader_session.expires;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (!reuse && !OpenReaderSession())
             return {};
-        response = request();
-    }
-    if (response.error_code || response.status != 200) {
-        if (expired(response)) {
+        auto response = Api("GET", "/chapters/" + Quote(chapter.id) + "/content?session=" +
+                                       Quote(reader_session.id) + "&replace_mode=india&show_images=1");
+        if (!response.error_code && response.status == 200) {
+            auto json = Parse(response.body);
+            const auto* data = Field(json.get(), "data");
+            auto html = DecodeNovalpieChapter(data ? data : json.get(), reader_session.key);
+            if (html.empty())
+                error = LangString_WEB_NOVEL_HTTP_PROTOCOL_ERROR;
+            return html;
+        }
+        // 正文 API 的 401 也可能是账号过期。只有阅读会话失效才重新申请密钥。
+        const bool session_expired = !response.error_code && response.status == 401 &&
+                                     Text(Parse(response.body).get(), "message") == "会话已过期或无效，请重新获取密钥";
+        if (session_expired) {
             reader_session = {};
+            if (reuse) {
+                reuse = false;
+                continue;
+            }
             error = LangString_NOVALPIE_READER_SESSION_DENIED;
         } else {
             error = ApiError(response);
         }
         return {};
     }
-    auto json = Parse(response.body);
-    const auto* data = Field(json.get(), "data");
-    auto html = DecodeNovalpieChapter(data ? data : json.get(), reader_session.key);
-    if (html.empty())
-        error = LangString_WEB_NOVEL_HTTP_PROTOCOL_ERROR;
-    return html;
+    return {};
 }
 bool NovalpieService::PrepareChapter(const Item& novel, const Item& chapter, const std::string&,
                                      std::string& cache_root, std::string& epub_filename,
@@ -594,10 +597,6 @@ std::string NovalpieService::ImageUrl(const std::string& url) const {
     }
     return url;
 }
-std::string NovalpieService::NovelAuthors(const Item& novel) {
-    auto detail = ReadSnapshot(novel.id);
-    return Text(detail.get(), "authorName");
-}
 
 namespace {
 std::vector<uint8_t> Base64Decode(const std::string& text) {
@@ -682,12 +681,11 @@ std::string DecodeNovalpieChapter(const cJSON* chapter, const std::string& sessi
     psa_set_key_type(&attributes, PSA_KEY_TYPE_AES);
     psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DECRYPT);
     psa_set_key_algorithm(&attributes, PSA_ALG_GCM);
+    std::string plain(body.size(), '\0');
+    body.insert(body.end(), tag.begin(), tag.end());
     mbedtls_svc_key_id_t handle{};
     if (psa_import_key(&attributes, key, size, &handle) != PSA_SUCCESS)
         return {};
-
-    std::string plain(body.size(), '\0');
-    body.insert(body.end(), tag.begin(), tag.end());
     const auto status = psa_aead_decrypt(handle, PSA_ALG_GCM, iv.data(), iv.size(), nullptr, 0,
                                          body.data(), body.size(), reinterpret_cast<uint8_t*>(plain.data()),
                                          plain.size(), &size);

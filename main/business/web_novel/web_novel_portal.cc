@@ -1,5 +1,5 @@
 #include "web_novel_portal.h"
-#include "web_novel_model.h"
+#include "web_novel_service.h"
 #include "assets/lang_web_novel.h"
 #include "sysmgmt/power/policy/power_policy.h"
 #include <esp_log.h>
@@ -141,10 +141,15 @@ esp_err_t Post(httpd_req_t* req) {
         offset += n;
     }
     PowerPolicy::GetInstance().NotifyUserActivity();
-    // 先置 PROCESSING 再入队，避免 worker 先执行完写入最终状态后被此处覆盖。
-    PortalStatus(LangString_WEB_NOVEL_PORTAL_PROCESSING);
+    std::string previous;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        previous = status;
+        // 先置 PROCESSING 再入队，避免 worker 先执行完写入最终状态后被此处覆盖。
+        status = LangString_WEB_NOVEL_PORTAL_PROCESSING;
+    }
     if (!enqueue || !enqueue(std::move(body))) {
-        PortalStatus(LangString_WEB_NOVEL_PORTAL_BUSY);
+        PortalStatus(previous);
         httpd_resp_set_status(req, "503 Service Unavailable");
         return httpd_resp_sendstr(req, LangString_WEB_NOVEL_PORTAL_BUSY);
     }
@@ -214,6 +219,7 @@ void StopPortal() {
     network_hold.reset();
     enqueue = {};
     std::lock_guard<std::mutex> lock(mutex);
+    secret.clear();
     status.clear();
     visible.clear();
 }

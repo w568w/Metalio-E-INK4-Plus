@@ -16,7 +16,7 @@ struct StubDialer : Dialer {
 };
 } // namespace
 std::unique_ptr<Dialer> MakeDirectDialer() { return std::make_unique<StubDialer>(); }
-std::unique_ptr<Dialer> MakeTrojanDialer(TrojanOptions, std::unique_ptr<Dialer>) {
+std::unique_ptr<Dialer> MakeTrojanDialer(TrojanOptions) {
     return std::make_unique<StubDialer>();
 }
 } // namespace proxy_transport

@@ -31,7 +31,6 @@ public:
                           const ChapterWriter& writer,
                           std::vector<std::string>& available_translations) override;
     std::string ImageUrl(const std::string& url) const override;
-    std::string NovelAuthors(const Item& novel) override;
 
 protected:
     void OnProxyChanged() override { reader_session = {}; }
@@ -42,7 +41,7 @@ protected:
                                   bool wait_for_network = false) override;
 
 private:
-    CatalogPage Bookshelf(const std::string* folder, int page, int page_size, FetchPolicy policy);
+    Fetched FetchBookshelf(FetchPolicy policy, const cJSON*& shelf, std::string& out_error);
     bool OpenReaderSession();
     bool SaveSession(const std::string& token, const std::string& username);
     struct ReaderSession {
