@@ -60,12 +60,15 @@ Console::Boundary Console::Scroll(size_t rows, int direction, Cursor& cursor) co
 {
     rows = std::max<size_t>(1, rows);
     cursor = Advance(rows, cursor);
-    if (direction == 0) return Boundary::None;
-    const size_t max_back = MaxBack(rows);
-    if (direction < 0) cursor.back = std::min(cursor.back + rows, max_back);
-    else cursor.back = cursor.back > rows ? cursor.back - rows : 0;
-    if (direction < 0 && cursor.back == max_back) return Boundary::Oldest;
-    if (direction > 0 && cursor.back == 0) return Boundary::Latest;
+    if (direction < 0) {
+        const size_t max_back = MaxBack(rows);
+        cursor.back = std::min(cursor.back + rows, max_back);
+        return cursor.back == max_back ? Boundary::Oldest : Boundary::None;
+    }
+    if (direction > 0) {
+        cursor.back = cursor.back > rows ? cursor.back - rows : 0;
+        return cursor.back == 0 ? Boundary::Latest : Boundary::None;
+    }
     return Boundary::None;
 }
 std::string Console::Window(size_t rows, const Cursor& cursor) const

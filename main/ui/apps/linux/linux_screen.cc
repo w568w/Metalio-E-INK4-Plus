@@ -1,16 +1,17 @@
 #include "linux_screen.h"
-#include "business/linux_vm/linux_console.h"
-#include "business/linux_vm/linux_vm.h"
-#include "assets/lang_linux.h"
+#include "assets/lang_config.h"
 #include "boards/common/storage/sd_access.h"
 #include "boards/common/storage/sd_directory_page.h"
+#include "business/linux_vm/linux_console.h"
+#include "business/linux_vm/linux_vm.h"
 #include "infra/storage/sd_paths.h"
 #include "infra/storage/settings.h"
 #include "infra/tasks/task_create.h"
+#include "sysmgmt/power/power_lifecycle.h"
 #include "ui/common/drawing/font/ui_fonts.h"
+#include "ui/common/drawing/ui_layout.h"
 #include "ui/common/drawing/ui_scale.h"
 #include "ui/common/drawing/ui_theme.h"
-#include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/runtime/input/screen_gesture.h"
 #include "ui/common/runtime/input/vk_key_handler.h"
 #include "ui/common/runtime/page_lifecycle.h"
@@ -19,6 +20,7 @@
 #include "ui/common/widgets/screen_keyboard.h"
 #include "ui/common/widgets/screen_options.h"
 #include "ui/common/widgets/screen_text.h"
+#include "ui/common/widgets/storage_error_text.h"
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -33,20 +35,19 @@
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
-#include <freertos/queue.h>
 #include <freertos/task.h>
 
 namespace {
 constexpr char kDirectory[] = SD_APP_ROOT "/linux";
 constexpr size_t kInputBytes = 256;
+constexpr size_t kInputBufferBytes = 1024; // 约 4 行命令的串行输入缓冲上限。
 // S31 真机启动、uname 与退出峰值 1916 B；加 1 KiB 后向上取整为 3072 B。
 constexpr unsigned kWorkerStackBytes = 3072;
 
 enum class Status { Loading, Running, Failed, PoweredOff, Restarted };
-enum class Failure { None, Memory, Queue, Task, SdBusy, Open, Size, Read };
+enum class Failure { None, Memory, Task, SdError, Open, Size, Read };
 
 struct Session {
-    struct Command { char bytes[kInputBytes + 1]; uint16_t length; };
     struct Frame { std::string text; size_t back; };
 
     const std::string image_path;
@@ -55,86 +56,96 @@ struct Session {
     std::atomic<bool> done{false};
     std::atomic<Status> status{Status::Loading};
     std::atomic<Failure> failure{Failure::None};
-    QueueHandle_t commands = nullptr;
-    Command current{}; // 只由执行任务读取。
-    size_t cursor = 0;
-    std::mutex output_mutex;
+    StorageError sd_error{};
+    std::mutex mutex;
+    TaskHandle_t worker_task = nullptr; // 在 mutex 下登记与清理，用于待机暂停/停止即时唤醒。
+    std::string input;
     linux_vm::Console console;
 
     Session(const linux_vm::Console::Layout& layout, std::string path)
-        : image_path(std::move(path)), console(layout) {
-        commands = xQueueCreate(4, sizeof(Command));
-    }
-    ~Session() {
-        if (commands) vQueueDelete(commands);
-    }
+        : image_path(std::move(path)), console(layout) {}
+
     void Fail(Failure reason) {
         failure = reason;
         status = Status::Failed;
     }
+    void NotifyWorker() {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (worker_task) xTaskNotifyGive(worker_task);
+    }
+    void RequestStop() {
+        stop.store(true, std::memory_order_release);
+        NotifyWorker();
+    }
+    void SetPaused(bool value) {
+        paused.store(value, std::memory_order_release);
+        if (!value) NotifyWorker();
+    }
     bool Send(const std::string& text) {
-        if (!commands || text.empty() || text.size() > kInputBytes + 1) return false;
-        Command command{};
-        command.length = static_cast<uint16_t>(text.size());
-        std::memcpy(command.bytes, text.data(), text.size());
-        return xQueueSend(commands, &command, 0) == pdTRUE;
+        if (text.empty() || text.size() > kInputBytes + 1) return false;
+        std::lock_guard<std::mutex> lock(mutex);
+        if (input.size() + text.size() > kInputBufferBytes) return false;
+        input += text;
+        return true;
     }
     int Read(bool consume) {
-        while (cursor >= current.length) {
-            if (xQueueReceive(commands, &current, 0) != pdTRUE) return -1;
-            cursor = 0;
-        }
-        const int value = static_cast<unsigned char>(current.bytes[cursor]);
-        if (consume) ++cursor;
+        std::lock_guard<std::mutex> lock(mutex);
+        if (input.empty()) return -1;
+        const int value = static_cast<unsigned char>(input.front());
+        if (consume) input.erase(0, 1);
         return value;
     }
     void Publish(const std::string& bytes) {
         if (bytes.empty()) return;
-        std::lock_guard<std::mutex> lock(output_mutex);
+        std::lock_guard<std::mutex> lock(mutex);
         console.Append(bytes);
     }
     Frame AdvanceWindow(size_t rows, linux_vm::Console::Cursor& cur) {
-        std::lock_guard<std::mutex> lock(output_mutex);
+        std::lock_guard<std::mutex> lock(mutex);
         cur = console.Advance(rows, cur);
         return {console.Window(rows, cur), cur.back};
     }
     linux_vm::Console::Boundary Scroll(size_t rows, int direction, linux_vm::Console::Cursor& cur) {
-        std::lock_guard<std::mutex> lock(output_mutex);
+        std::lock_guard<std::mutex> lock(mutex);
         return console.Scroll(rows, direction, cur);
     }
 };
 
-// 同一时刻仅允许一个模拟器持有 12 MiB PSRAM，离页后不保留 Session 队列与历史缓冲。
+// 同一时刻仅允许一个模拟器持有 12 MiB PSRAM，离页后不保留 Session 与历史缓冲。
 std::atomic<bool> s_vm_busy{false};
 SdDirectoryPage s_directory;
 UiPageLifecycle s_lifecycle;
-bool s_standby = false;
 
-using Ram = std::unique_ptr<uint8_t, decltype(&heap_caps_free)>;
+struct HeapCloser { void operator()(uint8_t* p) const { heap_caps_free(p); } };
+struct FileCloser { void operator()(FILE* f) const { std::fclose(f); } };
 
 size_t ReadImage(Session& s, const std::string& path, uint8_t* ram)
 {
     SdAccessTransaction transaction;
-    if (!transaction) { s.Fail(Failure::SdBusy); return 0; }
-    std::unique_ptr<FILE, decltype(&std::fclose)> file(std::fopen(path.c_str(), "rb"), &std::fclose);
+    if (!transaction) {
+        s.sd_error = transaction.Error();
+        s.Fail(Failure::SdError);
+        return 0;
+    }
+    std::unique_ptr<FILE, FileCloser> file(std::fopen(path.c_str(), "rb"));
     if (!file) { s.Fail(Failure::Open); return 0; }
     if (std::fseek(file.get(), 0, SEEK_END) != 0) { s.Fail(Failure::Read); return 0; }
     const long size = std::ftell(file.get());
     if (size <= 0 || static_cast<size_t>(size) > linux_vm::kDtbOffset) { s.Fail(Failure::Size); return 0; }
     if (std::fseek(file.get(), 0, SEEK_SET) != 0) { s.Fail(Failure::Read); return 0; }
     size_t length = 0;
-    while (length < static_cast<size_t>(size) && !s.stop) {
+    while (length < static_cast<size_t>(size) && !s.stop && !s.paused) {
         const size_t chunk = std::min<size_t>(16384, static_cast<size_t>(size) - length);
         if (std::fread(ram + length, 1, chunk, file.get()) != chunk) { s.Fail(Failure::Read); return 0; }
         length += chunk;
     }
-    return s.stop ? 0 : length;
+    return (s.stop || s.paused) ? 0 : length;
 }
 
 void RunVm(Session& s)
 {
-    Ram ram(static_cast<uint8_t*>(heap_caps_malloc(linux_vm::kRamBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)),
-            &heap_caps_free);
+    std::unique_ptr<uint8_t, HeapCloser> ram(
+        static_cast<uint8_t*>(heap_caps_malloc(linux_vm::kRamBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
     if (!ram) { s.Fail(Failure::Memory); return; }
     const size_t length = ReadImage(s, s.image_path, ram.get());
     if (!length) return;
@@ -146,14 +157,11 @@ void RunVm(Session& s)
     });
     if (!vm.Boot(length)) { s.Fail(Failure::Size); return; }
     s.status = Status::Running;
-    int64_t previous = esp_timer_get_time(), slice = previous, report = previous;
-    uint64_t last_cycles = vm.Cycles();
-    unsigned samples = 0;
-    while (!s.stop) {
-        if (s.paused) {
-            vTaskDelay(pdMS_TO_TICKS(20));
-            previous = slice = report = esp_timer_get_time();
-            last_cycles = vm.Cycles();
+    int64_t previous = esp_timer_get_time(), slice = previous;
+    while (!s.stop.load(std::memory_order_acquire)) {
+        if (s.paused.load(std::memory_order_acquire)) {
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            previous = slice = esp_timer_get_time();
             continue;
         }
         int64_t now = esp_timer_get_time();
@@ -166,16 +174,7 @@ void RunVm(Session& s)
             return;
         }
         now = esp_timer_get_time();
-        if (samples < 3 && now - report >= 1000000) {
-            const uint64_t cycles = vm.Cycles();
-            ESP_LOGI("Linux", "instructions/s=%llu guest_cycles=%llu",
-                     static_cast<unsigned long long>((cycles - last_cycles) * 1000000 / (now - report)),
-                     static_cast<unsigned long long>(cycles));
-            report = now;
-            last_cycles = cycles;
-            ++samples;
-        }
-        // 以实际运行时间分配 CPU：连续运行至多 20 ms 再让出一个 tick；WFI 立即阻塞避免空转。
+        // 连续运行至多 20 ms 再让出一个 tick；WFI 立即阻塞避免空转。
         if (result == linux_vm::kWaitForInterrupt || now - slice >= 20000) {
             vTaskDelay(1);
             slice = esp_timer_get_time();
@@ -185,28 +184,36 @@ void RunVm(Session& s)
 
 void VmWorker(void* argument)
 {
+    struct BusyGuard {
+        ~BusyGuard() { s_vm_busy.store(false, std::memory_order_release); }
+    } busy_guard;
     {
         std::unique_ptr<std::shared_ptr<Session>> owner(static_cast<std::shared_ptr<Session>*>(argument));
         auto session = std::move(*owner);
         owner.reset();
+        {
+            std::lock_guard<std::mutex> lock(session->mutex);
+            session->worker_task = xTaskGetCurrentTaskHandle();
+        }
+        struct TaskHandleGuard {
+            Session& s;
+            ~TaskHandleGuard() {
+                std::lock_guard<std::mutex> lock(s.mutex);
+                s.worker_task = nullptr;
+            }
+        } handle_guard{*session};
         RunVm(*session); // Machine 与 12 MiB PSRAM 在此作用域结束前释放。
         const unsigned free_stack = uxTaskGetStackHighWaterMark(nullptr);
         ESP_LOGI("Linux", "task_end stack_peak=%u stack_free=%u stack_budget=%u",
                  kWorkerStackBytes - free_stack, free_stack, kWorkerStackBytes);
         session->done = true;
     }
-    s_vm_busy.store(false, std::memory_order_release);
     vTaskDelete(nullptr);
 }
 
 void LaunchSession(const std::shared_ptr<Session>& session)
 {
-    if (!session->commands) {
-        session->Fail(Failure::Queue);
-        session->done = true;
-        return;
-    }
-    s_vm_busy.store(true, std::memory_order_release);
+    if (s_vm_busy.exchange(true, std::memory_order_acq_rel)) return;
     auto* request = new std::shared_ptr<Session>(session);
     if (FirmwareCreateTask(VmWorker, "linux_vm", kWorkerStackBytes, request, 1, nullptr, tskNO_AFFINITY, 0) != pdPASS) {
         delete request;
@@ -214,18 +221,6 @@ void LaunchSession(const std::shared_ptr<Session>& session)
         session->Fail(Failure::Task);
         session->done = true;
     }
-}
-
-const lv_font_t* TitleFont()
-{
-    auto* font = UiFont(UiFontRole::Title);
-    return font ? font : UiFont();
-}
-
-const lv_font_t* BodyFont()
-{
-    auto* font = UiFont(UiFontRole::Caption);
-    return font ? font : UiFont();
 }
 
 void Strip(lv_obj_t* object)
@@ -237,39 +232,9 @@ void Strip(lv_obj_t* object)
 lv_obj_t* CreateLabel(lv_obj_t* parent, const char* text, bool title = false)
 {
     auto* label = lv_label_create(parent);
-    lv_obj_set_style_text_font(label, title ? TitleFont() : BodyFont(), 0);
+    lv_obj_set_style_text_font(label, title ? UiFont(UiFontRole::Title) : UiFont(UiFontRole::Caption), 0);
     lv_label_set_text(label, text);
     return label;
-}
-
-void SetMiddleEllipsis(lv_obj_t* label, const char* filename, const char* ellipsis)
-{
-    lv_obj_update_layout(label);
-    const auto* font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
-    const int width = lv_obj_get_content_width(label);
-    std::string text = filename ? filename : "";
-    if (width > 0 && ScreenMeasureTextWidth(font, text.c_str()) > width) {
-        size_t mid = text.size() / 2;
-        while (mid > 0 && (static_cast<unsigned char>(text[mid]) & 0xC0) == 0x80) --mid;
-        std::string head = text.substr(0, mid);
-        std::string tail = text.substr(mid);
-        while (!head.empty() || !tail.empty()) {
-            if (head.size() >= tail.size()) {
-                size_t end = head.size() - 1;
-                while (end > 0 && (static_cast<unsigned char>(head[end]) & 0xC0) == 0x80) --end;
-                head.resize(end);
-            } else {
-                size_t next = 1;
-                while (next < tail.size() && (static_cast<unsigned char>(tail[next]) & 0xC0) == 0x80) ++next;
-                tail.erase(0, next);
-            }
-            text = head + ellipsis + tail;
-            if (ScreenMeasureTextWidth(font, text.c_str()) <= width) break;
-        }
-        if (ScreenMeasureTextWidth(font, text.c_str()) > width) text.clear();
-    }
-    lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
-    lv_label_set_text(label, text.c_str());
 }
 
 enum class Mode : uint8_t { None, List, Terminal };
@@ -278,14 +243,11 @@ struct Page {
     lv_obj_t* content = nullptr;
     lv_obj_t* view_root = nullptr;
     lv_obj_t* status = nullptr;
-    // List 模式控件
     lv_obj_t* list = nullptr;
     lv_obj_t* number = nullptr;
     int capacity = 0;
-    // Terminal 模式控件
     lv_obj_t* terminal = nullptr;
     lv_obj_t* input = nullptr;
-    lv_obj_t* keyboard = nullptr;
 
     Mode mode = Mode::None;
     std::shared_ptr<Session> session;
@@ -294,29 +256,27 @@ struct Page {
     linux_vm::Console::Cursor cursor;
     std::string pending, message, shown, remembered;
     std::vector<std::string> paths;
+
+    ~Page() {
+        // 防止 ScreenLoadReplace 重绑生命周期跳过 OnLeave 时残留后台 VM 永久占用 12 MiB PSRAM。
+        if (session) session->RequestStop();
+    }
 };
 
 Page* s_foreground = nullptr; // UI 线程专用，页面删除时解除绑定。
 
-const char* FailureText(Failure failure)
+const char* FailureText(const Session& session)
 {
-    switch (failure) {
+    switch (session.failure.load()) {
         case Failure::None: return "";
         case Failure::Memory: return LangString_LINUX_MEMORY_ERROR;
-        case Failure::Queue: return LangString_LINUX_QUEUE_ERROR;
         case Failure::Task: return LangString_LINUX_TASK_ERROR;
-        case Failure::SdBusy: return LangString_LINUX_SD_BUSY;
+        case Failure::SdError: return StorageErrorText(session.sd_error);
         case Failure::Open: return LangString_LINUX_IMAGE_ERROR;
         case Failure::Size: return LangString_LINUX_IMAGE_SIZE_ERROR;
         case Failure::Read: return LangString_LINUX_IMAGE_READ_ERROR;
     }
     return "";
-}
-
-bool FilterImage(const char* path, bool is_directory)
-{
-    const char* name = std::strrchr(path, '/');
-    return !is_directory && name && name[1] != '.' && SdIsValidFileName(name + 1);
 }
 
 void SetStatus(Page& page, const std::string& text)
@@ -360,7 +320,7 @@ void ClearView(Page& page)
         lv_obj_delete(page.view_root);
         page.view_root = nullptr;
     }
-    page.status = page.list = page.number = page.terminal = page.input = page.keyboard = nullptr;
+    page.status = page.list = page.number = page.terminal = page.input = nullptr;
     page.mode = Mode::None;
     page.capacity = 0;
 }
@@ -384,7 +344,7 @@ lv_obj_t* BuildBase(Page& page, bool terminal)
     lv_obj_set_flex_align(header, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(header, UiSx(8), 0);
 
-    CreateLabel(header, LangString_LINUX_TITLE, true);
+    CreateLabel(header, "Linux", true);
     page.status = CreateLabel(header, "");
     lv_obj_set_width(page.status, 0);
     lv_obj_set_flex_grow(page.status, 1);
@@ -393,9 +353,9 @@ lv_obj_t* BuildBase(Page& page, bool terminal)
     lv_obj_set_style_text_align(page.status, LV_TEXT_ALIGN_LEFT, 0);
 
     if (terminal) {
-        ScreenCreateFooterTextAction(header, LangString_LINUX_IMAGE_LINK, UiSy(44), BodyFont(),
+        ScreenCreateFooterTextAction(header, LangString_LINUX_IMAGE_LINK, UiSy(44), UiFont(UiFontRole::Caption),
                                      [](lv_event_t*) { if (s_foreground) Choose(*s_foreground); }, UiSx(4));
-        ScreenCreateFooterTextAction(header, LangString_LINUX_INTERRUPT, UiSy(44), BodyFont(),
+        ScreenCreateFooterTextAction(header, LangString_LINUX_INTERRUPT, UiSy(44), UiFont(UiFontRole::Caption),
                                      [](lv_event_t*) { if (s_foreground) Send(*s_foreground, "\x03"); }, UiSx(4));
     }
     return page.view_root;
@@ -420,8 +380,7 @@ void OnKeyboard(ScreenKeyboardEvent event, const char* text, void* context)
     auto& page = *static_cast<Page*>(context);
     if (!page.input) return;
     if (event == ScreenKeyboardEvent::kInsert) {
-        std::string current = lv_textarea_get_text(page.input);
-        if (current.size() + std::strlen(text) <= kInputBytes) lv_textarea_add_text(page.input, text);
+        lv_textarea_add_text(page.input, text);
     } else if (event == ScreenKeyboardEvent::kBackspace) {
         lv_textarea_delete_char(page.input);
     } else if (event == ScreenKeyboardEvent::kClear) {
@@ -444,8 +403,6 @@ void FillList(Page& page)
         lv_obj_add_flag(page.number, LV_OBJ_FLAG_HIDDEN);
         return;
     }
-    const auto* font = BodyFont();
-    const char* ellipsis = ScreenFontHasText(font, "…") ? "…" : "...";
     for (size_t i = 0; i < page.paths.size(); ++i) {
         const std::string name = page.paths[i].substr(page.paths[i].find_last_of('/') + 1);
         const bool selected = (name == page.remembered);
@@ -455,13 +412,14 @@ void FillList(Page& page)
         lv_obj_update_layout(button);
         lv_obj_set_width(label, lv_obj_get_content_width(button));
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
-        // 先应用选中字重，再按真实字体宽度做中间省略，避免选中行加粗后被裁切。
         ScreenStyleSelectable(button, label, selected);
-        SetMiddleEllipsis(label, name.c_str(), ellipsis);
+        const auto* font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
+        const auto ellipsized = ScreenEllipsizeText(name, font, lv_obj_get_content_width(label));
+        lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+        lv_label_set_text(label, ellipsized.c_str());
         lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, LV_PART_MAIN);
         lv_obj_set_style_text_color(button, selected ? UiColorBackground() : UiColorForeground(), 0);
         lv_obj_set_style_text_color(button, UiColorBackground(), LV_STATE_PRESSED);
-        if (page.busy) lv_obj_add_state(button, LV_STATE_DISABLED);
     }
     lv_obj_clear_flag(page.number, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text_fmt(page.number, "%d / %d", page.index + 1, s_directory.Pages());
@@ -474,7 +432,8 @@ void RequestListPage(Page& page, int index, bool refresh = false)
     page.busy = true;
     page.message.clear();
     page.paths.clear();
-    s_directory.Request({kDirectory}, FilterImage, index, page.capacity, refresh, nullptr, true);
+    s_directory.Request({kDirectory}, [](const char*, bool is_directory) { return !is_directory; },
+                        index, page.capacity, refresh, nullptr, true);
     FillList(page);
 }
 
@@ -502,24 +461,21 @@ void ShowList(Page& page, const char* notice = "")
     lv_obj_set_size(page.number, LV_PCT(100), UiSy(36));
     lv_obj_set_style_text_align(page.number, LV_TEXT_ALIGN_CENTER, 0);
 
-    auto* sample = ScreenCreateSelectableOption(page.list, "", OnRowClicked, 0);
     lv_obj_update_layout(root);
     const int gap = lv_obj_get_style_pad_row(page.list, LV_PART_MAIN);
-    page.capacity = std::max<int>(1, (lv_obj_get_content_height(page.list) + gap) / (lv_obj_get_height(sample) + gap));
-    lv_obj_delete(sample);
-    lv_obj_set_flex_grow(page.list, 0);
-    lv_obj_set_height(page.list, LV_SIZE_CONTENT);
+    page.capacity = UiLayoutCount(lv_obj_get_content_height(page.list), kScreenOptionH, gap, 32);
 }
 
 void ShowTerminal(Page& page)
 {
     auto* root = BuildBase(page, true);
     // 键盘和输入行锚定页底，终端高度由剩余空间计算；日志增长不参与布局。
-    page.keyboard = ScreenKeyboardCreate(root, nullptr, OnKeyboard, &page, true);
-    lv_obj_add_flag(page.keyboard, LV_OBJ_FLAG_IGNORE_LAYOUT);
-    lv_obj_add_flag(page.keyboard, kTouchUiOwnsHorizontalDrag);
-    lv_obj_align(page.keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
-    ScreenKeyboardReset(page.keyboard);
+    auto* keyboard = ScreenKeyboardCreate(root, nullptr, OnKeyboard, &page, true);
+    if (!keyboard) return;
+    lv_obj_add_flag(keyboard, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_add_flag(keyboard, kTouchUiOwnsHorizontalDrag);
+    lv_obj_align(keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
+    ScreenKeyboardReset(keyboard);
 
     page.input = lv_textarea_create(root);
     lv_obj_add_flag(page.input, LV_OBJ_FLAG_IGNORE_LAYOUT);
@@ -531,10 +487,9 @@ void ShowTerminal(Page& page)
     lv_obj_set_style_pad_hor(page.input, UiSx(12), 0);
     lv_obj_set_style_pad_ver(page.input, UiSy(8), 0);
     ScreenKeyboardPrepareInput(page.input);
-    HapticAttachClick(page.input);
 
     lv_obj_update_layout(root);
-    lv_obj_align_to(page.input, page.keyboard, LV_ALIGN_OUT_TOP_MID, 0, -UiSy(8));
+    lv_obj_align_to(page.input, keyboard, LV_ALIGN_OUT_TOP_MID, 0, -UiSy(8));
 
     page.terminal = CreateLabel(root, "");
     lv_obj_set_style_text_font(page.terminal, &lv_font_montserrat_14, 0);
@@ -552,7 +507,7 @@ void ShowTerminal(Page& page)
 void Choose(Page& page)
 {
     if (page.session) {
-        page.session->stop = true;
+        page.session->RequestStop();
         page.session.reset();
     }
     page.pending.clear();
@@ -572,7 +527,7 @@ void Start(Page& page, std::string path, bool automatic)
     page.cursor = {};
     page.shown.clear();
     if (page.session) {
-        page.session->stop = true;
+        page.session->RequestStop();
         page.session.reset();
     }
     ShowTerminal(page);
@@ -581,7 +536,7 @@ void Start(Page& page, std::string path, bool automatic)
 
 bool Send(Page& page, const std::string& text)
 {
-    if (!page.session || !page.pending.empty() || page.session->status != Status::Running) {
+    if (!page.session || page.session->status != Status::Running) {
         ScreenShowToast(LangString_LINUX_NOT_RUNNING);
         return false;
     }
@@ -595,8 +550,10 @@ bool Send(Page& page, const std::string& text)
 void RenderTerminal(Page& page)
 {
     if (!page.session || !page.terminal) return;
+    const auto status = page.session->status.load();
+    if (status == Status::Failed) return;
     std::string message;
-    switch (page.session->status.load()) {
+    switch (status) {
         case Status::Loading: message = LangString_LINUX_LOADING; break;
         case Status::Running: message = LangString_LINUX_RUNNING; break;
         case Status::PoweredOff: message = LangString_LINUX_POWERED_OFF; break;
@@ -624,11 +581,10 @@ bool Turn(Page& page, int delta)
         RequestListPage(page, target);
         return true;
     }
-    if (page.mode != Mode::Terminal || !page.session || !page.pending.empty()) return false;
+    if (page.mode != Mode::Terminal || !page.session) return false;
     const auto boundary = page.session->Scroll(TerminalRows(page), delta, page.cursor);
     if (boundary == linux_vm::Console::Boundary::Oldest) ScreenShowToast(LangString_LINUX_OLDEST);
     else if (boundary == linux_vm::Console::Boundary::Latest) ScreenShowToast(LangString_LINUX_LATEST);
-    page.shown.clear();
     RenderTerminal(page);
     return true;
 }
@@ -641,7 +597,7 @@ void UpdateList(Page& page)
             s_directory.Cancel();
             page.busy = false;
             page.paths.clear();
-            page.message = LangString_LINUX_SD_BUSY;
+            page.message = StorageErrorText(StorageError{StorageErrorCode::Busy, StorageStage::Access});
             FillList(page);
         }
         return;
@@ -652,9 +608,13 @@ void UpdateList(Page& page)
     page.busy = false;
     page.index = result.page;
     page.paths.clear();
-    page.message = result.ok ? "" : LangString_LINUX_LIST_ERROR;
     if (result.ok) {
+        page.message.clear();
         for (const auto& entry : result.entries) page.paths.push_back(entry.path);
+    } else if (result.error.code == StorageErrorCode::NotFound) {
+        page.message.clear();
+    } else {
+        page.message = StorageErrorText(result.error);
     }
     FillList(page);
 }
@@ -662,17 +622,17 @@ void UpdateList(Page& page)
 void UpdateTerminal(Page& page)
 {
     // 等上一个会话释放 12 MiB PSRAM 再建新的。
-    if (!page.pending.empty() && !s_standby && !s_vm_busy.load(std::memory_order_acquire)) {
+    if (!page.pending.empty() && !PowerLifecycleIsStandby() && !s_vm_busy.load(std::memory_order_acquire)) {
         auto path = std::move(page.pending);
         page.pending.clear();
         page.session = std::make_shared<Session>(TerminalLayout(page), std::move(path));
-        page.session->paused = s_standby;
         LaunchSession(page.session);
     }
-    if (!page.session || !page.pending.empty()) return;
+    if (!page.session) return;
     const auto status = page.session->status.load();
     if (status == Status::Failed) {
         const auto failure = page.session->failure.load();
+        const char* reason = FailureText(*page.session);
         page.session.reset();
         if (page.automatic) {
             if (failure == Failure::Open || failure == Failure::Size || failure == Failure::Read) {
@@ -683,7 +643,7 @@ void UpdateTerminal(Page& page)
             ScreenShowToast(LangString_LINUX_AUTO_FAILED);
         }
         page.automatic = false;
-        ShowList(page, FailureText(failure));
+        ShowList(page, reason);
         RequestListPage(page, 0, true);
         return;
     }
@@ -708,12 +668,11 @@ void Update(Page& page)
 
 void OnPowerEvent(UiPagePowerEvent event)
 {
-    if (event == UiPagePowerEvent::PauseApplications) {
-        s_standby = true;
-        if (s_foreground && s_foreground->session) s_foreground->session->paused = true;
+    if (event == UiPagePowerEvent::StopTransfers || event == UiPagePowerEvent::PauseApplications ||
+        event == UiPagePowerEvent::PauseViews) {
+        if (s_foreground && s_foreground->session) s_foreground->session->SetPaused(true);
     } else if (event == UiPagePowerEvent::ResumeApplications) {
-        s_standby = false;
-        if (s_foreground && s_foreground->session) s_foreground->session->paused = false;
+        if (s_foreground && s_foreground->session) s_foreground->session->SetPaused(false);
     } else if (event == UiPagePowerEvent::ResumeViews) {
         if (s_foreground && s_foreground->mode == Mode::List) {
             RequestListPage(*s_foreground, s_foreground->index, true);
@@ -723,9 +682,8 @@ void OnPowerEvent(UiPagePowerEvent event)
 
 void OnLeave()
 {
-    s_standby = false;
     if (s_foreground && s_foreground->session) {
-        s_foreground->session->stop = true;
+        s_foreground->session->RequestStop();
         s_foreground->session.reset();
     }
     s_directory.Cancel();
