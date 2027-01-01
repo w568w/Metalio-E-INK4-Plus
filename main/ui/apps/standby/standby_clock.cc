@@ -21,7 +21,6 @@ struct ClockUi {
     lv_obj_t* weather_lbl = nullptr;
 };
 
-std::atomic<bool> s_alive{false};
 std::atomic<int> s_last_minute{-1};
 ClockUi s_ui;
 
@@ -154,13 +153,9 @@ void StandbyClock_Build(lv_obj_t* root) {
     lv_obj_add_flag(s_ui.weather_lbl, LV_OBJ_FLAG_HIDDEN);
 
     RefreshClock();
-    s_alive.store(true, std::memory_order_release);
 }
 
 std::optional<uint64_t> StandbyClock_NextRefreshDelayUs() {
-    if (!s_alive.load(std::memory_order_acquire)) {
-        return std::nullopt;
-    }
     struct tm tm_info{};
     if (!ReadLocalTime(tm_info)) {
         return std::nullopt;
@@ -173,14 +168,10 @@ std::optional<uint64_t> StandbyClock_NextRefreshDelayUs() {
 }
 
 bool StandbyClock_RefreshNow() {
-    if (!s_alive.load(std::memory_order_acquire)) {
-        return false;
-    }
     return RefreshClock();
 }
 
 void StandbyClock_Teardown() {
-    s_alive.store(false, std::memory_order_release);
     s_last_minute.store(-1, std::memory_order_release);
     s_ui = {};
 }

@@ -721,6 +721,15 @@ esp_err_t power_hw_standby_rails_restore(void) {
     return ESP_OK;
 }
 
+esp_err_t power_hw_standby_display_restore(void) {
+    std::unique_lock<std::mutex> lock(s_peripheral_mutex);
+    const esp_err_t wake = WakeBtChip(lock, false);
+    if (wake != ESP_OK) {
+        return wake;
+    }
+    return RestorePanelLocked();
+}
+
 void power_hw_boot_prepare(void) {
     power_hw_report_sleep_reset();
     gpio_config_t config{};

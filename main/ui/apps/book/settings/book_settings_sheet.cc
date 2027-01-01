@@ -1794,35 +1794,6 @@ static bool RefreshSheetFontControls() {
     return true;
 }
 
-// 作者字段常见占位值，统一显示为“未知”。
-static std::string TocAuthorName(const BookSession& session) {
-    std::string name = session.Author();
-    const auto first = name.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) {
-        return LangString_COMMON_UNKNOWN;
-    }
-    name = name.substr(first, name.find_last_not_of(" \t\r\n") - first + 1);
-    if (name == "未知" || name == "未命名" || name == "unknown" || name == "Unknown" || name == "null" ||
-        name == LangString_SETTINGS_FRONTLIGHT_BRIGHTNESS_DEC || name == "　") {
-        return LangString_COMMON_UNKNOWN;
-    }
-    return name;
-}
-
-static int BuildHostTocHead(lv_obj_t* body, int head_w, const SheetToc& toc) {
-    const auto author_name = TocAuthorName(toc.Session());
-    const int head_h = UiSy(112);
-    auto* head = SheetBox(body, head_w, head_h);
-    auto* title = SheetLabel(head, toc.host->toc->title.c_str(), Book_ListFont());
-    lv_obj_set_size(title, head_w, UiSy(68));
-    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-    auto* author = SheetLabel(head, author_name.c_str());
-    lv_obj_set_size(author, head_w, Book_ItemFont()->line_height);
-    lv_label_set_long_mode(author, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(author, 0, UiSy(76));
-    return head_h;
-}
-
 static void BuildSheetToc(lv_obj_t* body) {
     auto& st = Book_State();
     auto& session = *st.reader.session;
@@ -1830,7 +1801,7 @@ static void BuildSheetToc(lv_obj_t* body) {
     // Chapter metadata is already loaded. Submit the complete card once;
     // flushing a transient hint starts panel power-up during row allocation.
     lv_obj_update_layout(body);
-    const bool landscape = !toc.host && LV_HOR_RES > LV_VER_RES;
+    const bool landscape = LV_HOR_RES > LV_VER_RES;
     const int body_w = lv_obj_get_content_width(body), body_h = lv_obj_get_content_height(body);
     if (landscape) {
         lv_obj_set_layout(body, LV_LAYOUT_NONE);
@@ -1838,17 +1809,15 @@ static void BuildSheetToc(lv_obj_t* body) {
     const int head_w = landscape ? (body_w - 16) / 2 : body_w;
     const int minimum_row = std::max(Book_ListFont()->line_height, Book_ItemFont()->line_height) + UiSy(8);
     const int minimum_head = Book_ListFont()->line_height + Book_ItemFont()->line_height + UiSy(20);
-    int head_height = 0;
-    if (toc.host) {
-        head_height = BuildHostTocHead(body, head_w, toc);
-    } else {
-        head_height = landscape
-                          ? body_h
-                          : std::clamp(body_h - TocNavigationHeight() - 10 - BOARD_READER_TOC_ROWS * minimum_row,
-                                       minimum_head, std::max(minimum_head, static_cast<int>(UiSy(184))));
-        auto* head = SheetBox(body, head_w, head_height);
-        const int ch = landscape ? body_h * 3 / 5 : std::max(1, head_height - static_cast<int>(UiSy(12)));
-        const int cw = ch * UiSx(140) / UiSy(172);
+    const int head_height = landscape
+                                ? body_h
+                                : toc.host ? UiSy(112)
+                                           : std::clamp(body_h - TocNavigationHeight() - 10 - BOARD_READER_TOC_ROWS * minimum_row,
+                                                        minimum_head, std::max(minimum_head, static_cast<int>(UiSy(184))));
+    auto* head = SheetBox(body, head_w, head_height);
+    const int ch = landscape ? body_h * 3 / 5 : std::max(1, head_height - static_cast<int>(UiSy(12)));
+    const int cw = ch * UiSx(140) / UiSy(172);
+    if (!toc.host) {
         const auto& info = session.Info();
         auto* cover = CreateCoverSlot(head, info, cw, ch);
         lv_obj_align(cover, LV_ALIGN_LEFT_MID, 0, 0);
@@ -1856,23 +1825,33 @@ static void BuildSheetToc(lv_obj_t* body) {
             EnqueueListCoverFill(info, CoverFrameInner(cw), CoverFrameInner(ch), cover, &st.settings.reader_sheet_cover);
             DeferBookDetails(ScheduleListCoverFill, CancelListCoverFill);
         }
-        auto* title = SheetLabel(head, session.Title().c_str(), Book_ListFont());
-        const int info_x = cw + UiSx(20);
-        const int cover_top = landscape ? (body_h - ch) / 2 : 0;
-        lv_obj_set_width(title, head_w - info_x);
-        lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-        lv_obj_set_pos(title, info_x, landscape ? cover_top + ch * 20 / 172 : UiSy(8));
-        if (landscape) {
-            lv_obj_set_height(title, Book_ListFont()->line_height * 2);
-        }
-        const auto author_name = TocAuthorName(session);
-        auto* author = SheetLabel(head, author_name.c_str());
-        lv_obj_set_size(author, head_w - info_x, Book_ItemFont()->line_height);
-        lv_label_set_long_mode(author, LV_LABEL_LONG_DOT);
-        lv_obj_set_pos(author, info_x,
-                       landscape ? cover_top + ch - Book_ItemFont()->line_height - 6
-                                 : head_height - Book_ItemFont()->line_height - UiSy(8));
     }
+    auto* title = SheetLabel(head, toc.host ? toc.host->toc->title.c_str() : session.Title().c_str(), Book_ListFont());
+    const int info_x = toc.host ? 0 : cw + UiSx(20);
+    const int cover_top = landscape ? (body_h - ch) / 2 : 0;
+    lv_obj_set_width(title, head_w - info_x);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(title, info_x, landscape ? cover_top + ch * 20 / 172 : UiSy(8));
+    if (landscape) {
+        lv_obj_set_height(title, Book_ListFont()->line_height * 2);
+    }
+    std::string author_name = session.Author();
+    const auto first = author_name.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+        author_name = LangString_COMMON_UNKNOWN;
+    } else {
+        author_name = author_name.substr(first, author_name.find_last_not_of(" \t\r\n") - first + 1);
+    }
+    if (author_name == "未知" || author_name == "未命名" || author_name == "unknown" || author_name == "Unknown" ||
+        author_name == "null" || author_name == LangString_SETTINGS_FRONTLIGHT_BRIGHTNESS_DEC || author_name == "　") {
+        author_name = LangString_COMMON_UNKNOWN;
+    }
+    auto* author = SheetLabel(head, author_name.c_str());
+    lv_obj_set_size(author, head_w - info_x, Book_ItemFont()->line_height);
+    lv_label_set_long_mode(author, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(author, info_x,
+                   landscape ? cover_top + ch - Book_ItemFont()->line_height - 6
+                             : head_height - Book_ItemFont()->line_height - UiSy(8));
     lv_obj_update_layout(body);
     const int width = landscape ? (body_w - 16) / 2 : body_w;
     auto* list = SheetPagedList(body, width, landscape ? body_h : std::max<int>(1, body_h - head_height));

@@ -233,6 +233,9 @@ VkKeyScreenDesc BookAiLongPressDesc(ScreenFactory factory) {
     return desc;
 }
 
+static lv_obj_t* s_wait_screen = nullptr;
+static ScreenFactory s_wait_resume = nullptr;
+
 lv_obj_t* BookWaitForCleanup(const char* key, VkKeyScreenDesc keys) {
     if (!ReaderWorkersBusy()) {
         FinishDeferredCleanup();
@@ -243,16 +246,13 @@ lv_obj_t* BookWaitForCleanup(const char* key, VkKeyScreenDesc keys) {
     auto* screen = lv_obj_create(nullptr);
     Book_DisableScroll(screen);
     Book_ShowMessage(screen, LangString_BOOK_LOADING, Book_ListFont());
-    struct Wait {
-        lv_obj_t* screen;
-        ScreenFactory resume;
-    };
-    auto* wait = new Wait{screen, keys.factory};
+    s_wait_screen = screen;
+    s_wait_resume = keys.factory;
     auto* timer = lv_timer_create(
         [](lv_timer_t* timer) {
-            auto& wait = *static_cast<Wait*>(lv_timer_get_user_data(timer));
-            auto* screen = wait.screen;
-            if (lv_screen_active() != screen || ReaderWorkersBusy() || !EpdTryBeginUiRender()) {
+            auto* screen = static_cast<lv_obj_t*>(lv_timer_get_user_data(timer));
+            if (lv_screen_active() != screen || screen != s_wait_screen || ReaderWorkersBusy() ||
+                !EpdTryBeginUiRender()) {
                 return;
             }
             struct UiGuard {
@@ -261,22 +261,30 @@ lv_obj_t* BookWaitForCleanup(const char* key, VkKeyScreenDesc keys) {
                 }
             } guard;
             FinishDeferredCleanup();
-            if (!Book_State().reader.deferred_cleanup) {
-                ScreenLoadReplace(wait.resume());
+            if (!Book_State().reader.deferred_cleanup && s_wait_resume) {
+                ScreenLoadReplace(s_wait_resume());
             }
         },
-        50, wait);
+        50, screen);
     if (!timer) {
-        delete wait;
+        s_wait_screen = nullptr;
+        s_wait_resume = nullptr;
+        if (Book_State().reader.HasHost()) {
+            Book_ShowMessage(screen, LangString_BOOK_OPEN_FAILED, Book_ListFont());
+            VkKey_AttachScreen(screen, key, keys);
+            return screen;
+        }
         lv_obj_delete(screen);
         return BookScreen::Create();
     }
     lv_obj_add_event_cb(
         screen,
         [](lv_event_t* event) {
-            auto* timer = static_cast<lv_timer_t*>(lv_event_get_user_data(event));
-            delete static_cast<Wait*>(lv_timer_get_user_data(timer));
-            lv_timer_delete(timer);
+            if (lv_event_get_target(event) == s_wait_screen) {
+                s_wait_screen = nullptr;
+                s_wait_resume = nullptr;
+            }
+            lv_timer_delete(static_cast<lv_timer_t*>(lv_event_get_user_data(event)));
         },
         LV_EVENT_DELETE, timer);
     VkKey_AttachScreen(screen, key, keys);

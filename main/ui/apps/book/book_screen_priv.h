@@ -290,6 +290,8 @@ extern ScreenPaintCoalesce s_settings_sheet_paint;
 
 /** @brief 书库 UI 单例状态 */
 BookUiState& Book_State();
+lv_obj_t* BookExternalResume();
+lv_obj_t* BookExternalTryBootResume(const std::string& path, const std::string& context);
 
 /** @brief 切换阅读入口前作废旧请求，释放会话及列表资源并记录返回位置。 */
 void PrepareBookEntry(BookUiState::NavRoot root);

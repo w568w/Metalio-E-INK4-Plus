@@ -95,9 +95,9 @@ static void MountVariant(lv_obj_t* root, bool as_overlay) {
         StandbyWallpaper_Build(root);
         StandbyWallpaper_StartLoad();
     } else if (PowerPolicy::GetInstance().GetStandbyClockEnabled()) {
-        s_variant.store(StandbyVariant::Clock, std::memory_order_release);
         ESP_LOGI(TAG, "variant=clock");
         StandbyClock_Build(root);
+        s_variant.store(StandbyVariant::Clock, std::memory_order_release);
     } else {
         s_variant.store(StandbyVariant::Classic, std::memory_order_release);
         ESP_LOGI(TAG, "variant=classic");
@@ -381,9 +381,14 @@ bool StandbyPresentation::EnterEpdSleep() {
     return s_park_ok.load();
 }
 
+static bool CanRunPeriodicRefresh() {
+    return PowerLifecycleIsStandby() && !StandbyPresentation::HasWakeRequest() && !StandbyPresentation::IsResuming() &&
+           s_variant.load(std::memory_order_acquire) == StandbyVariant::Clock;
+}
+
 static void PeriodicRefreshAsync(void* /*arg*/) {
     bool ok = false;
-    if (PowerLifecycleIsStandby() && s_variant.load(std::memory_order_acquire) == StandbyVariant::Clock) {
+    if (CanRunPeriodicRefresh()) {
         if (auto* disp = LVAdapterDisplay::Instance()) {
             ok = disp->RefreshStandbyFrame(StandbyClock_RefreshNow());
         }
@@ -395,15 +400,14 @@ static void PeriodicRefreshAsync(void* /*arg*/) {
 }
 
 std::optional<uint64_t> StandbyPresentation::NextPeriodicRefreshDelayUs() {
-    if (!PowerLifecycleIsStandby() || s_variant.load(std::memory_order_acquire) != StandbyVariant::Clock) {
+    if (!CanRunPeriodicRefresh()) {
         return std::nullopt;
     }
     return StandbyClock_NextRefreshDelayUs();
 }
 
 bool StandbyPresentation::RefreshPeriodic() {
-    return PowerLifecycleIsStandby() && s_variant.load(std::memory_order_acquire) == StandbyVariant::Clock &&
-           RunOnLvglSync(PeriodicRefreshAsync, 20, 20) && s_park_ok.load();
+    return CanRunPeriodicRefresh() && RunOnLvglSync(PeriodicRefreshAsync, 20, 20) && s_park_ok.load();
 }
 
 void StandbyPresentation::ExitEpdSleep() {

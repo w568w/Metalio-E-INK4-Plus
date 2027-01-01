@@ -187,7 +187,7 @@ public:
     /** @brief 设置自动关机时长并异步保存，接受板级配置的档位，其他值恢复板级默认值 */
     void SetStandbyToShutdownSec(int sec);
 
-    /** @brief 待机是否启用极简时钟样式（默认 false，使用经典待机页） */
+    /** @brief 查询待机是否启用极简时钟样式（默认 false，使用经典待机页）。 */
     bool GetStandbyClockEnabled() const;
 
     /** @brief 设置待机极简时钟开关并异步保存 */

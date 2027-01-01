@@ -208,6 +208,9 @@ static bool SdDataEnsureParent(const std::string& path) {
         ESP_LOGE(SdData_TAG, "auxiliary parent unavailable errno=%d", errno);
         return false;
     }
+    if (SdEnsureDir(path.substr(0, slash).c_str())) {
+        return true;
+    }
     for (size_t i = 1; i <= slash; ++i) {
         if (i != slash && path[i] != '/') {
             continue;
@@ -473,11 +476,9 @@ std::string SdDataBookPath(const char* book, const char* suffix) {
         if (!SdDataRelative(book, SD_APP_ROOT, relative)) {
             return {};
         }
-        if (!SdDataRelative(book, SD_MOUNT_POINT, relative)) {
-            return {};
-        }
+        const auto key = SdDataKey(std::string(SD_APP_ROOT + sizeof(SD_MOUNT_POINT)) + "/" + relative);
         const auto root = std::string(SdDataBookRoot(suffix)) + "/external";
-        return SdDataSelectStoredPath(root.c_str(), SdDataKey(relative), suffix, temporary);
+        return SdDataSelectStoredPath(root.c_str(), key, suffix, temporary);
     }
     const auto key = SdDataKey(relative);
     if (SdDataIsReadingRecord(suffix)) {
@@ -591,8 +592,24 @@ bool SdDataPrepareBookRecord(const char* book, uint64_t size, bool import_progre
     }
     std::string relative;
     if (!SdDataRelative(book, SD_PATH_BOOKS, relative)) {
-        // 应用数据目录内的外部书籍沿用独立 external 命名空间，不建立本地书库元数据记录。
-        return SdDataRelative(book, SD_APP_ROOT, relative);
+        // 应用数据目录内的外部书籍沿用独立 external 命名空间，不建立本地书库元数据记录；
+        // 当正文身份变化时须按调用方要求清理过期进度/书签，避免 BookSession::Open 报 kInvalidData。
+        if (!SdDataRelative(book, SD_APP_ROOT, relative)) {
+            return false;
+        }
+        auto clear = [&](const char* suffix) {
+            const auto path = SdDataBookPath(book, suffix);
+            if (path.empty()) {
+                return false;
+            }
+            for (const char* ext : {"", ".tmp", ".backup"}) {
+                if (unlink((path + ext).c_str()) != 0 && errno != ENOENT) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        return (import_progress || clear(".pos")) && (import_bookmarks || clear(".bmk"));
     }
     const auto key = SdDataKey(relative);
     const auto directory = SdDataRecordDirectory(relative, key);

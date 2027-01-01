@@ -375,17 +375,6 @@ void ShowOpenProgress(int percent) {
     lv_label_set_text(st.reader.open_pct_lbl, buf);
 }
 
-void StartOpenWorker(int book_index) {
-    auto& st = Book_State();
-    if (book_index < 0 || book_index >= static_cast<int>(st.shelf.books.size())) {
-        ESP_LOGE(TAG, "StartOpenWorker bad index=%d books=%u", book_index,
-                 static_cast<unsigned>(st.shelf.books.size()));
-        Book_ShowMessage(st.reader.content, LangString_BOOK_OPEN_FAILED);
-        return;
-    }
-    StartOpenWorker(st.shelf.books[static_cast<size_t>(book_index)]);
-}
-
 void StartOpenWorker(BookInfo info, StartAt start) try {
     auto& st = Book_State();
     if (st.reader.standby_paused) {

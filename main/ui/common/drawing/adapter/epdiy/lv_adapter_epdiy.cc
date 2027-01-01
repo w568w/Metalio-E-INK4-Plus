@@ -1200,12 +1200,13 @@ bool LvAdapterEpdiy::RefreshStandbyFrame(bool full_refresh) {
     }
     s_defer_standby_commit.store(true, std::memory_order_relaxed);
     FreezeFlush(false);
-    if (auto* disp = lv_display_get_default()) {
-        lv_refr_now(disp);
-    }
+    const bool rendered = RenderDisplay(s_disp, true);
     FreezeFlush(true);
     s_defer_standby_commit.store(false, std::memory_order_relaxed);
     s_force_full.store(false);
+    if (!rendered) {
+        return false;
+    }
     if (full_refresh) {
         EpdRequestScreenChange(true);
     }

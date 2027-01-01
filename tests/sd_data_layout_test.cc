@@ -1,7 +1,5 @@
 #include "boards/common/storage/sd_access.h"
-#include "file_write.h"
 #include "sd_data_layout.h"
-#include "sd_file_commit.h"
 #include "sd_paths.h"
 #include <cassert>
 #include <filesystem>
@@ -58,5 +56,11 @@ int main() {
     bool matched_fingerprint = true;
     assert(SdDataPrepareBookRecord(external.c_str(), 123, true, true, matched_fingerprint));
     assert(!matched_fingerprint);
+    // 外部章节重新下载导致文件身份变化时，import_progress=false 须清掉过期进度及其恢复副本。
+    std::filesystem::create_directories(std::filesystem::path(external_pos).parent_path());
+    { std::ofstream file(external_pos); file << "stale"; }
+    { std::ofstream file(external_pos + ".backup"); file << "stale-backup"; }
+    assert(SdDataPrepareBookRecord(external.c_str(), 456, false, true, matched_fingerprint));
+    assert(!std::filesystem::exists(external_pos) && !std::filesystem::exists(external_pos + ".backup"));
     assert(!SdDataPrepareBookRecord(SD_MOUNT_POINT "/Download/user.epub", 123, true, true, matched_fingerprint));
 }

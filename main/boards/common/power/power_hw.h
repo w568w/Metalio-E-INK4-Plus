@@ -117,6 +117,9 @@ esp_err_t power_hw_standby_rails_park(void);
 /** @brief 恢复待机关闭的外设电源、通知驱动并恢复屏总线；未停放时不操作。 */
 esp_err_t power_hw_standby_rails_restore(void);
 
+/** @brief 待机期间仅恢复屏幕供电与屏总线以刷新画面，不唤醒触控或蜂窝网络。 */
+esp_err_t power_hw_standby_display_restore(void);
+
 /** @brief 领取实体按键唤醒锁存，位序与 InputKey 一致。 */
 uint32_t power_hw_take_key_wake_latch(void);
 

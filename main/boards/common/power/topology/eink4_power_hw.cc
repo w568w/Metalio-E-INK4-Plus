@@ -334,6 +334,11 @@ esp_err_t power_hw_standby_rails_restore(void) {
     return err;
 }
 
+esp_err_t power_hw_standby_display_restore(void) {
+    // 本板待机停放仅关功放与网络策略，未切断屏供电。
+    return ESP_OK;
+}
+
 void power_hw_boot_prepare(void) {
     power_hw_report_sleep_reset();
 }

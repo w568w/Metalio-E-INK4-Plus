@@ -172,9 +172,22 @@ static bool IsKeyWakeCause(esp_sleep_wakeup_cause_t cause) {
 
 static bool RunDelaySlice();
 
+static constexpr int64_t kPeriodicRefreshRetryUs = 5000000;
+static int64_t s_periodic_retry_at_us = 0;
+
 static uint64_t AlignSliceForPeriodicRefresh(uint64_t slice) {
     const auto delay = StandbyPresentation::NextPeriodicRefreshDelayUs();
-    return (delay && *delay < slice) ? *delay : slice;
+    if (!delay) {
+        return slice;
+    }
+    uint64_t wait = *delay;
+    if (wait == 0 && s_periodic_retry_at_us > 0) {
+        const int64_t remain = s_periodic_retry_at_us - esp_timer_get_time();
+        if (remain > 0) {
+            wait = static_cast<uint64_t>(remain);
+        }
+    }
+    return wait < slice ? wait : slice;
 }
 
 static bool RunStandbySlice() {
@@ -294,6 +307,7 @@ static bool StandbyLpShouldContinue() {
 }
 
 static bool RunStandbyLpMainLoop() {
+    s_periodic_retry_at_us = 0;
     for (;;) {
         if (!StandbyLpShouldContinue()) {
             return false;
@@ -315,13 +329,16 @@ static bool RunStandbyLpMainLoop() {
             return true;
         }
         const auto refresh_delay = StandbyPresentation::NextPeriodicRefreshDelayUs();
-        if (refresh_delay && *refresh_delay == 0) {
+        if (refresh_delay && *refresh_delay == 0 && esp_timer_get_time() >= s_periodic_retry_at_us) {
             if (PollStandbyPhysicalKeys()) {
                 return true;
             }
-            if (power_hw_standby_rails_restore() == ESP_OK) {
+            if (power_hw_standby_display_restore() == ESP_OK && StandbyPresentation::RefreshPeriodic()) {
                 ESP_LOGI(TAG, "LP periodic clock refresh");
-                StandbyPresentation::RefreshPeriodic();
+                s_periodic_retry_at_us = 0;
+            } else {
+                ESP_LOGW(TAG, "LP periodic clock refresh deferred");
+                s_periodic_retry_at_us = esp_timer_get_time() + kPeriodicRefreshRetryUs;
             }
         }
     }

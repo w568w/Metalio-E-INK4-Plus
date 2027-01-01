@@ -429,6 +429,44 @@ bool NovalpieService::PrepareChapter(const Item& novel, const Item& chapter, con
     epub_filename = "default.epub";
     return true;
 }
+namespace {
+std::string ReadHtmlAttr(std::string_view tag, std::string_view attr) {
+    for (size_t i = 0; i + attr.size() + 1 < tag.size(); ++i) {
+        if (i > 0 && (std::isalnum(static_cast<unsigned char>(tag[i - 1])) || tag[i - 1] == '_' ||
+                      tag[i - 1] == '-' || tag[i - 1] == ':'))
+            continue;
+        size_t j = 0;
+        while (j < attr.size() &&
+               std::tolower(static_cast<unsigned char>(tag[i + j])) == static_cast<unsigned char>(attr[j]))
+            ++j;
+        if (j != attr.size())
+            continue;
+        size_t p = i + attr.size();
+        while (p < tag.size() && std::isspace(static_cast<unsigned char>(tag[p])))
+            ++p;
+        if (p >= tag.size() || tag[p] != '=')
+            continue;
+        ++p;
+        while (p < tag.size() && std::isspace(static_cast<unsigned char>(tag[p])))
+            ++p;
+        if (p >= tag.size())
+            return {};
+        char quote = (tag[p] == '"' || tag[p] == '\'') ? tag[p++] : 0;
+        size_t start = p;
+        while (p < tag.size() &&
+               (quote ? tag[p] != quote : (!std::isspace(static_cast<unsigned char>(tag[p])) && tag[p] != '/')))
+            ++p;
+        return std::string(tag.substr(start, p - start));
+    }
+    return {};
+}
+bool IsHtmlBlockTag(std::string_view name) {
+    return name == "p" || name == "div" || name == "br" || name == "li" || name == "tr" || name == "section" ||
+           name == "article" || name == "blockquote" ||
+           (name.size() == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6');
+}
+} // namespace
+
 bool NovalpieService::WriteChapterBody(const Item&, const Item& chapter, const std::string&,
                                        const ChapterWriter& writer, std::vector<std::string>&) {
     auto html = ChapterContent(chapter);
@@ -437,20 +475,112 @@ bool NovalpieService::WriteChapterBody(const Item&, const Item& chapter, const s
             *writer.error = error;
         return false;
     }
-    return HtmlBlockParser::ParseWebFragment(
-        reinterpret_cast<const uint8_t*>(html.data()), html.size(), [&](ContentBlock&& block) {
-            if (writer.cancelled())
-                return false;
-            if (block.kind == ContentKind::kImage) {
-                if (block.image_href.rfind("//", 0) == 0)
-                    return writer.embed_image("https:" + block.image_href);
-                if (block.image_href.rfind("https://", 0) == 0)
-                    return writer.embed_image(block.image_href);
-                return true;
+    std::string paragraph;
+    bool last_space = true, in_head = false, in_script = false, in_style = false;
+    auto emit = [&] {
+        while (!paragraph.empty() && paragraph.back() == ' ')
+            paragraph.pop_back();
+        if (paragraph.empty()) {
+            last_space = true;
+            return true;
+        }
+        bool ok = !writer.cancelled() && writer.append_xml("<p>") && writer.append_xml(EscapeXml(paragraph)) &&
+                  writer.append_xml("</p>");
+        paragraph.clear();
+        last_space = true;
+        return ok;
+    };
+    auto push_text = [&](std::string_view text) {
+        for (char c : text) {
+            if (c == '\r')
+                continue;
+            if (c == '\n') {
+                if (!emit())
+                    return false;
+                continue;
             }
-            return (block.continuation || writer.append_xml("<p>")) && writer.append_xml(EscapeXml(block.text)) &&
-                   (block.continues || writer.append_xml("</p>"));
-        });
+            if (c == '\t')
+                c = ' ';
+            if (c == ' ' && last_space)
+                continue;
+            paragraph.push_back(c);
+            last_space = (c == ' ');
+        }
+        return true;
+    };
+    for (size_t i = 0; i < html.size();) {
+        if (writer.cancelled())
+            return false;
+        if (html[i] == '<') {
+            if (html.compare(i, 4, "<!--") == 0) {
+                size_t end = html.find("-->", i + 4);
+                i = end == std::string::npos ? html.size() : end + 3;
+                continue;
+            }
+            size_t j = i + 1;
+            char quote = 0;
+            while (j < html.size() && (quote || html[j] != '>')) {
+                if (quote && html[j] == quote)
+                    quote = 0;
+                else if (!quote && (html[j] == '"' || html[j] == '\''))
+                    quote = html[j];
+                ++j;
+            }
+            if (j >= html.size())
+                return false;
+            std::string_view raw(html.data() + i + 1, j - i - 1);
+            i = j + 1;
+            bool closing = !raw.empty() && raw.front() == '/';
+            if (closing)
+                raw.remove_prefix(1);
+            while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.front())))
+                raw.remove_prefix(1);
+            size_t n = 0;
+            while (n < raw.size() && (std::isalnum(static_cast<unsigned char>(raw[n])) || raw[n] == ':' ||
+                                      raw[n] == '-' || raw[n] == '_'))
+                ++n;
+            std::string name(raw.substr(0, n));
+            for (char& c : name)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (size_t colon = name.find(':'); colon != std::string::npos)
+                name.erase(0, colon + 1);
+            size_t tail = raw.find_last_not_of(" \t\r\n");
+            bool self_closing = tail != std::string_view::npos && raw[tail] == '/';
+            if (name == "head") {
+                in_head = !closing && !self_closing;
+            } else if (name == "script") {
+                in_script = !closing && !self_closing;
+            } else if (name == "style") {
+                in_style = !closing && !self_closing;
+            } else if (!in_head && !in_script && !in_style) {
+                if (!closing && (name == "img" || name == "image")) {
+                    if (!emit())
+                        return false;
+                    std::string src = ReadHtmlAttr(raw, "src");
+                    if (src.empty())
+                        src = ReadHtmlAttr(raw, "xlink:href");
+                    if (src.empty())
+                        src = ReadHtmlAttr(raw, "href");
+                    src = DecodeHtmlEntities(src);
+                    if (src.rfind("//", 0) == 0 && !writer.embed_image("https:" + src))
+                        return false;
+                    else if (src.rfind("https://", 0) == 0 && !writer.embed_image(src))
+                        return false;
+                } else if (IsHtmlBlockTag(name)) {
+                    if (!emit())
+                        return false;
+                }
+            }
+            continue;
+        }
+        size_t next = html.find('<', i);
+        if (next == std::string::npos)
+            next = html.size();
+        if (!in_head && !in_script && !in_style && !push_text(DecodeHtmlEntities(html.substr(i, next - i))))
+            return false;
+        i = next;
+    }
+    return emit();
 }
 std::string NovalpieService::ImageUrl(const std::string& url) const {
     // 阅读页把这些旧地址映射到同一图片 CDN。

@@ -8,7 +8,6 @@
 void ShowOpenProgress(int percent);
 
 /** @brief 启动打开书籍 worker */
-void StartOpenWorker(int book_index);
 void StartOpenWorker(BookInfo info, StartAt start = StartAt::Saved);
 
 /** @brief 异步进入正文（LVGL 任务入口） */

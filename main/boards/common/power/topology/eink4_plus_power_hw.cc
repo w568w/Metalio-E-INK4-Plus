@@ -42,6 +42,7 @@ static constexpr int kUsjReviveWaitConnectedMs = 800;
 static std::atomic<int> s_main_rail_state{-1};  // -1=未知，0=关闭，1=开启；策略与联网任务共享
 static bool s_sd_parked = false;
 static bool s_standby_rails_prepared = false;  // 首次断电尝试后登记，退出待机或关机绘图前恢复
+static bool s_network_parked = false;          // 每次待机仅停网/恢复各通知一次，不随定时刷屏抖动
 static std::atomic<uint32_t> s_key_wake_latch{0};
 
 // Keep board-facing entry points stable; SDK details live in s31_sleep.
@@ -149,7 +150,6 @@ esp_err_t power_hw_sd_park(void) {
     }
     SdmmcStorage_LatchForSleep();
     s_sd_parked = true;
-    ParkUsjForStandby();
     return ESP_OK;
 }
 
@@ -184,23 +184,29 @@ static void ResetAudioRouteToBluetooth() {
 static esp_err_t CutStandbyRails(void) {
     if (!s_standby_rails_prepared) {
         Frontlight::GetInstance().ForceAllLow();
-        power_hw_network_prepare_off();
+        if (!s_network_parked) {
+            power_hw_network_prepare_off();
+            s_network_parked = true;
+        }
         // 写失败也可能已改变部分输出，首次尝试前即登记恢复责任。
         s_standby_rails_prepared = true;
     }
     return epd_board_adapter_sleep_cut_rails();
 }
 
-static esp_err_t RestoreStandbyRails(void) {
-    if (!s_standby_rails_prepared) {
-        return ESP_OK;
+static esp_err_t RestoreStandbyRails(bool restore_network = true) {
+    esp_err_t err = ESP_OK;
+    if (s_standby_rails_prepared) {
+        err = epd_board_adapter_sleep_restore_rails();
+        if (err == ESP_OK) {
+            s_standby_rails_prepared = false;
+        }
+        Frontlight::GetInstance().ForceAllLow();
     }
-    const esp_err_t err = epd_board_adapter_sleep_restore_rails();
-    if (err == ESP_OK) {
-        s_standby_rails_prepared = false;
+    if (err == ESP_OK && restore_network && s_network_parked) {
+        s_network_parked = false;
         power_hw_network_restored(false);
     }
-    Frontlight::GetInstance().ForceAllLow();
     return err;
 }
 
@@ -217,8 +223,18 @@ esp_err_t power_hw_standby_rails_park(void) {
 }
 
 esp_err_t power_hw_standby_rails_restore(void) {
-    const esp_err_t err = RestoreStandbyRails();
-    if (err == ESP_OK) {
+    const bool bus_parked = s_standby_rails_prepared;
+    const esp_err_t err = RestoreStandbyRails(true);
+    if (err == ESP_OK && bus_parked) {
+        epd_board_adapter_bus_restore();
+    }
+    return err;
+}
+
+esp_err_t power_hw_standby_display_restore(void) {
+    const bool bus_parked = s_standby_rails_prepared;
+    const esp_err_t err = RestoreStandbyRails(false);
+    if (err == ESP_OK && bus_parked) {
         epd_board_adapter_bus_restore();
     }
     return err;
@@ -330,6 +346,7 @@ esp_err_t power_hw_light_sleep_once(uint64_t max_sleep_us) {
         if (power_hw_sd_park() != ESP_OK) {
             return ESP_ERR_INVALID_STATE;
         }
+        ParkUsjForStandby();
         applied |= kLsSd;
     }
     if ((kLightSleepHw & kLsPmic) != 0 && !s_standby_rails_prepared) {
