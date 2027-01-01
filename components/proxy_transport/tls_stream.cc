@@ -10,7 +10,6 @@
 #ifdef ESP_PLATFORM
 #include <esp_crt_bundle.h>
 #include <esp_log.h>
-#include <esp_random.h>
 #else
 #include <sys/random.h>
 #endif
@@ -129,9 +128,6 @@ private:
     }
 #if MBEDTLS_VERSION_MAJOR < 4
     static int Random(void*, uint8_t* data, size_t size) {
-#ifdef ESP_PLATFORM
-        esp_fill_random(data, size);
-#else
         while (size) {
             ssize_t n = getrandom(data, size, 0);
             if (n < 0 && errno == EINTR)
@@ -141,7 +137,6 @@ private:
             data += n;
             size -= n;
         }
-#endif
         return 0;
     }
 #endif

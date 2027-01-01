@@ -57,9 +57,8 @@ struct TrojanOptions {
     TlsOptions tls;
 };
 
-// upstream is explicitly supplied: direct TCP in production, a fake in tests.
 // options.tls.server_name 为空时使用 options.server.host。
-// One returned stream represents one TCP CONNECT tunnel (no UDP or multiplexing).
-std::unique_ptr<Dialer> MakeTrojanDialer(TrojanOptions options, std::unique_ptr<Dialer> upstream);
+// 返回单路 TCP CONNECT 隧道（不支持 UDP 与多路复用）。
+std::unique_ptr<Dialer> MakeTrojanDialer(TrojanOptions options);
 
 } // namespace proxy_transport

@@ -56,7 +56,12 @@ public:
         if (failed_)
             return failed_;
         std::string().swap(preface_);
-        return count ? static_cast<int>(count) : stream_->Write(data, size);
+        if (count)
+            return static_cast<int>(count);
+        const int written = stream_->Write(data, size);
+        if (written < 0)
+            failed_ = written;
+        return written;
     }
 
 private:
@@ -66,8 +71,8 @@ private:
 };
 class TrojanDialer final : public Dialer {
 public:
-    TrojanDialer(TrojanOptions options, std::unique_ptr<Dialer> upstream)
-        : options_(std::move(options)), upstream_(std::move(upstream)) {}
+    explicit TrojanDialer(TrojanOptions options)
+        : options_(std::move(options)), upstream_(MakeDirectDialer()) {}
 
     Connection Dial(const Endpoint& destination, int64_t deadline) override {
         if (!upstream_ || options_.password.empty() || destination.host.empty() ||
@@ -127,7 +132,7 @@ private:
     std::string password_hex_;
 };
 } // namespace
-std::unique_ptr<Dialer> MakeTrojanDialer(TrojanOptions options, std::unique_ptr<Dialer> upstream) {
-    return std::make_unique<TrojanDialer>(std::move(options), std::move(upstream));
+std::unique_ptr<Dialer> MakeTrojanDialer(TrojanOptions options) {
+    return std::make_unique<TrojanDialer>(std::move(options));
 }
 } // namespace proxy_transport

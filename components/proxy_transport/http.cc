@@ -8,10 +8,10 @@
 namespace proxy_transport {
 namespace {
 struct Transport {
-    proxy_transport::Dialer& dialer;
+    Dialer& dialer;
     Response& response;
     bool secure;
-    std::unique_ptr<proxy_transport::Stream> stream = nullptr;
+    std::unique_ptr<Stream> stream = nullptr;
     int error = 0;
 
     static Transport& Get(esp_transport_handle_t handle) {
@@ -34,9 +34,9 @@ struct Transport {
         }
         // Stream 的绝对截止时间覆盖连接、TLS 和整段响应读取，不会在每次 read 时重置。
         auto connection = self.dialer.Dial({host, static_cast<uint16_t>(port)},
-                                           proxy_transport::MonotonicMs() + timeout_ms);
+                                           MonotonicMs() + timeout_ms);
         if (connection && self.secure)
-            connection = proxy_transport::WrapTls(std::move(connection.stream), {host, true, {}});
+            connection = WrapTls(std::move(connection.stream), {host, true, {}});
         self.error = connection.error;
         self.stream = std::move(connection.stream);
         if (!self.stream) {
@@ -49,8 +49,6 @@ struct Transport {
         auto& self = Get(handle);
         if (!self.stream)
             return self.Result(-ENOTCONN);
-        if (self.response.error_code)
-            return self.Result(-ECANCELED);
         const int count = self.stream->Read(data, size);
         // ESP transport distinguishes FIN (-1/ENOTCONN) from a read timeout (0).
         if (count == 0) {
@@ -77,19 +75,12 @@ struct Transport {
     }
 };
 } // namespace
-std::string Response::Header(const std::string& name) const {
-    for (const auto& header : headers)
-        if (strcasecmp(header.first.c_str(), name.c_str()) == 0)
-            return header.second;
-    return {};
-}
-Response Request(proxy_transport::Dialer& dialer, const std::string& method, const std::string& url,
+Response Request(Dialer& dialer, const std::string& method, const std::string& url,
                  const std::string& body, const std::vector<std::pair<std::string, std::string>>& headers,
                  size_t limit, int timeout_ms) {
     Response response;
     if ((url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) ||
-        url.find_first_of("\r\n") != std::string::npos || url.find('\0') != std::string::npos ||
-        body.size() > static_cast<size_t>(INT_MAX)) {
+        url.find_first_of("\r\n") != std::string::npos || url.find('\0') != std::string::npos) {
         response.error_code = -EINVAL;
         return response;
     }

@@ -34,11 +34,11 @@ int main(int argc, char** argv) {
     options.server = {"127.0.0.1", uint16_t(std::stoi(argv[1]))};
     options.password = "test-password";
     options.tls = {"localhost", true, ca};
-    auto dialer = MakeTrojanDialer(options, MakeDirectDialer());
+    auto dialer = MakeTrojanDialer(options);
     const std::string mode = argv[4];
     if (mode == "bad-certificate") {
         options.tls.server_name = "wrong.example";
-        auto rejected = MakeTrojanDialer(options, MakeDirectDialer())->Dial(
+        auto rejected = MakeTrojanDialer(options)->Dial(
             {"localhost", uint16_t(std::stoi(argv[2]))}, MonotonicMs() + 5000);
         assert(!rejected);
         return 0;
@@ -46,14 +46,17 @@ int main(int argc, char** argv) {
     if (mode == "skip-certificate") {
         options.tls.server_name = "wrong.example";
         options.tls.verify_certificate = false;
-        dialer = MakeTrojanDialer(options, MakeDirectDialer());
+        dialer = MakeTrojanDialer(options);
     }
     auto tunnel = dialer->Dial({mode == "ipv4" ? "127.0.0.1" : "localhost",
         uint16_t(std::stoi(argv[2]))}, MonotonicMs() + 5000);
     if (!tunnel) { std::cerr << "trojan " << tunnel.error << '\n'; return 1; }
     if (mode == "large-first-write") {
-        std::string payload(4096, 'x');
-        assert(tunnel.stream->Write(payload.data(), payload.size()) == int(payload.size()));
+        // 超过 MBEDTLS_SSL_OUT_CONTENT_LEN (16384)，覆盖首包拆分与余量续写路径。
+        std::string payload(20000, 'x');
+        const int first = tunnel.stream->Write(payload.data(), payload.size());
+        assert(first > 0 && static_cast<size_t>(first) < payload.size());
+        assert(WriteAll(*tunnel.stream, payload.data() + first, payload.size() - first) == 0);
         char reply[2];
         assert(tunnel.stream->Read(reply, sizeof(reply)) == 2);
         assert(std::string(reply, 2) == "OK");
