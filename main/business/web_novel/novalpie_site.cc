@@ -437,21 +437,20 @@ bool NovalpieService::WriteChapterBody(const Item&, const Item& chapter, const s
             *writer.error = error;
         return false;
     }
-    HtmlBlockParser parser("", [&](ContentBlock&& block) {
-        if (writer.cancelled())
-            return false;
-        if (block.kind == ContentKind::kImage) {
-            if (block.image_href.rfind("//", 0) == 0)
-                return writer.embed_image("https:" + block.image_href);
-            if (block.image_href.rfind("https://", 0) == 0)
-                return writer.embed_image(block.image_href);
-            return true;
-        }
-        return (block.continuation || writer.append_xml("<p>")) && writer.append_xml(EscapeXml(block.text)) &&
-               (block.continues || writer.append_xml("</p>"));
-    });
-    parser.SetWebFragment();
-    return parser.Feed(reinterpret_cast<const uint8_t*>(html.data()), html.size()) && parser.Finish();
+    return HtmlBlockParser::ParseWebFragment(
+        reinterpret_cast<const uint8_t*>(html.data()), html.size(), [&](ContentBlock&& block) {
+            if (writer.cancelled())
+                return false;
+            if (block.kind == ContentKind::kImage) {
+                if (block.image_href.rfind("//", 0) == 0)
+                    return writer.embed_image("https:" + block.image_href);
+                if (block.image_href.rfind("https://", 0) == 0)
+                    return writer.embed_image(block.image_href);
+                return true;
+            }
+            return (block.continuation || writer.append_xml("<p>")) && writer.append_xml(EscapeXml(block.text)) &&
+                   (block.continues || writer.append_xml("</p>"));
+        });
 }
 std::string NovalpieService::ImageUrl(const std::string& url) const {
     // 阅读页把这些旧地址映射到同一图片 CDN。

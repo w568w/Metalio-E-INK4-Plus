@@ -64,10 +64,11 @@ add_library(web_novel_test_core STATIC
     "${WEB_NOVEL}/web_novel_model.cc" "${WEB_NOVEL}/chapter_epub.cc"
     "${WEB_NOVEL}/web_novel_service.cc" "${WEB_NOVEL}/novelia_site.cc"
     "${WEB_NOVEL}/novalpie_site.cc"
-    "${MAIN}/business/reader/html_content.cc"
+    "${MAIN}/business/reader/html_content.cc" "${MAIN}/business/reader/text_encoding.cc"
     "${STORAGE}/file_write.cc" "${STORAGE}/sd_file_commit.cc" "${STORAGE}/storage_error.cc")
 target_include_directories(web_novel_test_core PUBLIC
-    "${WEB_NOVEL}" "${MAIN}" "${STORAGE}" "${PROXY}/include" "${ESP_COMPAT}" "${REPO}/managed_components/lvgl__lvgl")
+    "${WEB_NOVEL}" "${MAIN}" "${STORAGE}" "${PROXY}/include" "${ESP_COMPAT}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/storage_stubs" "${REPO}/managed_components/lvgl__lvgl")
 target_compile_definitions(web_novel_test_core PUBLIC ${SD_DEFINES} LV_CONF_SKIP=1)
 target_compile_options(web_novel_test_core PRIVATE ${WARNINGS} -ffunction-sections -fdata-sections)
 target_link_libraries(web_novel_test_core PUBLIC host_env)
